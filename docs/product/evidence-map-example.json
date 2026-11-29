@@ -1,0 +1,51 @@
+{
+  "markdown": "# Synthetic Annex XI excerpt\n\nThis demonstration contains fabricated model facts and source names. It is not legal advice or evidence of compliance.",
+  "evidenceMap": {
+    "schemaVersion": 1,
+    "claims": [
+      {
+        "id": "synthetic-claim-1",
+        "section": "1. Model description",
+        "text": "The model accepts text input and returns generated text.",
+        "rule": {
+          "citation": "Annex XI, Section 1(a)",
+          "version": "EU AI Act 2024/1689; internal mapping 0.1 (synthetic)"
+        },
+        "evidence": [
+          {
+            "sourceName": "Synthetic model card",
+            "location": "Section 2 — Inputs and outputs",
+            "reviewStatus": "reviewed"
+          }
+        ]
+      },
+      {
+        "id": "synthetic-claim-2",
+        "section": "2. Training data",
+        "text": "The training corpus includes licensed and publicly available text.",
+        "rule": {
+          "citation": "Annex XI, Section 1(d)",
+          "version": "EU AI Act 2024/1689; internal mapping 0.1 (synthetic)"
+        },
+        "evidence": [
+          {
+            "sourceName": "Synthetic data inventory",
+            "location": "Row 4 — source category",
+            "reviewStatus": "unreviewed"
+          }
+        ]
+      },
+      {
+        "id": "synthetic-claim-3",
+        "section": "3. Evaluation",
+        "text": "The model passed the stated evaluation threshold.",
+        "rule": {
+          "citation": "Annex XI, Section 1(f)",
+          "version": "EU AI Act 2024/1689; internal mapping 0.1 (synthetic)"
+        },
+        "evidence": [],
+        "conflict": false
+      }
+    ]
+  }
+}

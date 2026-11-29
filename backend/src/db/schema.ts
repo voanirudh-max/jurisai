@@ -1,0 +1,227 @@
+import { sql } from "drizzle-orm";
+import {
+  foreignKey,
+  date,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+  varchar,
+  text,
+} from "drizzle-orm/pg-core";
+
+export const organizationRole = pgEnum("organization_role", ["owner", "editor", "reviewer", "viewer"]);
+export const documentType = pgEnum("document_type", ["annex_xi", "model_card", "risk_assessment"]);
+export const documentStatus = pgEnum("document_status", ["draft", "in_review", "changes_requested", "approved", "superseded"]);
+export const evidenceReviewStatus = pgEnum("evidence_review_status", ["unreviewed", "reviewed", "conflicting"]);
+
+export const organizations = pgTable("organizations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: varchar("name", { length: 160 }).notNull(),
+  createdBySubject: varchar("created_by_subject", { length: 255 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const organizationMemberships = pgTable(
+  "organization_memberships",
+  {
+    organizationId: uuid("organization_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    userSubject: varchar("user_subject", { length: 255 }).notNull(),
+    role: organizationRole("role").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.organizationId, table.userSubject] }),
+  ],
+);
+
+export const models = pgTable(
+  "models",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 200 }).notNull(),
+    providerName: varchar("provider_name", { length: 200 }),
+    createdBySubject: varchar("created_by_subject", { length: 255 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("models_organization_id_id_unique").on(table.organizationId, table.id)],
+);
+
+export const modelVersions = pgTable(
+  "model_versions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").notNull(),
+    modelId: uuid("model_id").notNull(),
+    versionLabel: varchar("version_label", { length: 120 }).notNull(),
+    releaseDate: date("release_date", { mode: "date" }),
+    createdBySubject: varchar("created_by_subject", { length: 255 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique("model_versions_model_version_unique").on(table.modelId, table.versionLabel),
+    unique("model_versions_org_model_id_unique").on(table.organizationId, table.modelId, table.id),
+    foreignKey({
+      columns: [table.organizationId, table.modelId],
+      foreignColumns: [models.organizationId, models.id],
+      name: "model_versions_org_model_fk",
+    }).onDelete("cascade"),
+  ],
+);
+
+export const documentVersions = pgTable(
+  "document_versions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").notNull(),
+    modelId: uuid("model_id").notNull(),
+    modelVersionId: uuid("model_version_id").notNull(),
+    documentType: documentType("document_type").notNull(),
+    versionNumber: integer("version_number").notNull(),
+    status: documentStatus("status").notNull().default("draft"),
+    content: jsonb("content").$type<Record<string, unknown>>().notNull(),
+    generationMetadata: jsonb("generation_metadata").$type<Record<string, unknown>>().notNull().default({}),
+    createdBySubject: varchar("created_by_subject", { length: 255 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique("document_versions_sequence_unique").on(table.organizationId, table.modelId, table.modelVersionId, table.documentType, table.versionNumber),
+    unique("document_versions_org_model_version_id_unique").on(table.organizationId, table.modelId, table.modelVersionId, table.id),
+    foreignKey({
+      columns: [table.organizationId, table.modelId],
+      foreignColumns: [models.organizationId, models.id],
+      name: "document_versions_org_model_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.organizationId, table.modelId, table.modelVersionId],
+      foreignColumns: [modelVersions.organizationId, modelVersions.modelId, modelVersions.id],
+      name: "document_versions_org_model_version_fk",
+    }).onDelete("cascade"),
+  ],
+);
+
+export const evidenceItems = pgTable(
+  "evidence_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").notNull(),
+    modelId: uuid("model_id").notNull(),
+    modelVersionId: uuid("model_version_id").notNull(),
+    sourceName: varchar("source_name", { length: 200 }).notNull(),
+    sourceLocation: varchar("source_location", { length: 240 }).notNull(),
+    sourceType: varchar("source_type", { length: 32 }).notNull().default("manual_reference"),
+    sourceValue: text("source_value"),
+    reviewStatus: evidenceReviewStatus("review_status").notNull().default("unreviewed"),
+    createdBySubject: varchar("created_by_subject", { length: 255 }).notNull(),
+    reviewedBySubject: varchar("reviewed_by_subject", { length: 255 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  },
+  (table) => [
+    unique("evidence_items_org_model_version_id_unique").on(table.organizationId, table.modelId, table.modelVersionId, table.id),
+    foreignKey({
+      columns: [table.organizationId, table.modelId, table.modelVersionId],
+      foreignColumns: [modelVersions.organizationId, modelVersions.modelId, modelVersions.id],
+      name: "evidence_items_model_version_fk",
+    }).onDelete("cascade"),
+  ],
+);
+
+export const documentClaims = pgTable(
+  "document_claims",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    modelId: uuid("model_id").notNull(),
+    modelVersionId: uuid("model_version_id").notNull(),
+    documentId: uuid("document_id").notNull(),
+    claimId: varchar("claim_id", { length: 120 }).notNull(),
+    claimText: varchar("claim_text", { length: 2000 }).notNull(),
+    origin: varchar("origin", { length: 32 }).notNull().default("manual"),
+    section: varchar("section", { length: 160 }).notNull(),
+    ruleCitation: varchar("rule_citation", { length: 180 }),
+    ruleVersion: varchar("rule_version", { length: 80 }),
+    createdBySubject: varchar("created_by_subject", { length: 255 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.documentId, table.claimId] }),
+    unique("document_claims_scope_claim_unique").on(table.organizationId, table.modelId, table.modelVersionId, table.documentId, table.claimId),
+    foreignKey({
+      columns: [table.organizationId, table.modelId, table.modelVersionId, table.documentId],
+      foreignColumns: [documentVersions.organizationId, documentVersions.modelId, documentVersions.modelVersionId, documentVersions.id],
+      name: "document_claims_document_fk",
+    }).onDelete("cascade"),
+  ],
+);
+
+export const documentClaimEvidence = pgTable(
+  "document_claim_evidence",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    modelId: uuid("model_id").notNull(),
+    modelVersionId: uuid("model_version_id").notNull(),
+    documentId: uuid("document_id").notNull(),
+    claimId: varchar("claim_id", { length: 120 }).notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+    linkedBySubject: varchar("linked_by_subject", { length: 255 }).notNull(),
+    linkedAt: timestamp("linked_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.documentId, table.claimId, table.evidenceId] }),
+    foreignKey({
+      columns: [table.organizationId, table.modelId, table.modelVersionId, table.documentId, table.claimId],
+      foreignColumns: [documentClaims.organizationId, documentClaims.modelId, documentClaims.modelVersionId, documentClaims.documentId, documentClaims.claimId],
+      name: "document_claim_evidence_claim_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.organizationId, table.modelId, table.modelVersionId, table.evidenceId],
+      foreignColumns: [evidenceItems.organizationId, evidenceItems.modelId, evidenceItems.modelVersionId, evidenceItems.id],
+      name: "document_claim_evidence_evidence_fk",
+    }).onDelete("cascade"),
+  ],
+);
+
+export const auditEvents = pgTable(
+  "audit_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").notNull(),
+    actorSubject: varchar("actor_subject", { length: 255 }).notNull(),
+    action: varchar("action", { length: 80 }).notNull(),
+    entityType: varchar("entity_type", { length: 80 }).notNull(),
+    entityId: uuid("entity_id").notNull(),
+    fromStatus: documentStatus("from_status"),
+    toStatus: documentStatus("to_status"),
+    comment: varchar("comment", { length: 2000 }),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("audit_events_org_id_unique").on(table.organizationId, table.id)],
+);
+
+export const workspaceInvitations = pgTable(
+  "workspace_invitations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    emailNormalized: varchar("email_normalized", { length: 320 }).notNull(),
+    role: organizationRole("role").notNull(),
+    tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+    invitedBySubject: varchar("invited_by_subject", { length: 255 }).notNull(),
+    acceptedBySubject: varchar("accepted_by_subject", { length: 255 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("workspace_invitations_active_email_unique")
+      .on(table.organizationId, table.emailNormalized)
+      .where(sql`${table.acceptedAt} IS NULL AND ${table.revokedAt} IS NULL`),
+  ],
+);

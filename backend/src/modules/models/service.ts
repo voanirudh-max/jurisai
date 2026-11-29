@@ -1,0 +1,887 @@
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { withUserContext } from "../../db/index.js";
+import {
+  auditEvents,
+  documentClaimEvidence,
+  documentClaims,
+  documentVersions,
+  evidenceItems,
+  modelVersions,
+  models,
+  organizationMemberships,
+  organizations,
+} from "../../db/schema.js";
+import {
+  resolveReviewTransition,
+  WorkspaceAccessError,
+} from "./review-policy.js";
+export { WorkspaceAccessError } from "./review-policy.js";
+
+async function getMembership(
+  tx: Parameters<Parameters<typeof withUserContext>[1]>[0],
+  userSubject: string,
+  organizationId: string,
+) {
+  const [membership] = await tx
+    .select({ role: organizationMemberships.role })
+    .from(organizationMemberships)
+    .where(
+      and(
+        eq(organizationMemberships.organizationId, organizationId),
+        eq(organizationMemberships.userSubject, userSubject),
+      ),
+    )
+    .limit(1);
+  if (!membership) throw new WorkspaceAccessError(404, "workspace_not_found");
+  return membership;
+}
+
+async function assertModelAccess(
+  tx: Parameters<Parameters<typeof withUserContext>[1]>[0],
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+) {
+  const membership = await getMembership(tx, userSubject, organizationId);
+  const [model] = await tx
+    .select({ id: models.id })
+    .from(models)
+    .where(
+      and(eq(models.id, modelId), eq(models.organizationId, organizationId)),
+    )
+    .limit(1);
+  if (!model) throw new WorkspaceAccessError(404, "model_not_found");
+  return membership;
+}
+
+function requireEditor(role: string) {
+  if (role !== "owner" && role !== "editor")
+    throw new WorkspaceAccessError(403, "insufficient_role");
+}
+
+export async function listGenerationContexts(userSubject: string) {
+  return withUserContext(userSubject, async (tx) =>
+    tx
+      .select({
+        organizationId: organizations.id,
+        organizationName: organizations.name,
+        role: organizationMemberships.role,
+        modelId: models.id,
+        modelName: models.name,
+        providerName: models.providerName,
+        modelVersionId: modelVersions.id,
+        versionLabel: modelVersions.versionLabel,
+        releaseDate: modelVersions.releaseDate,
+      })
+      .from(organizationMemberships)
+      .innerJoin(
+        organizations,
+        eq(organizations.id, organizationMemberships.organizationId),
+      )
+      .innerJoin(models, eq(models.organizationId, organizations.id))
+      .innerJoin(
+        modelVersions,
+        and(
+          eq(modelVersions.organizationId, organizations.id),
+          eq(modelVersions.modelId, models.id),
+        ),
+      )
+      .where(
+        and(
+          eq(organizationMemberships.userSubject, userSubject),
+          inArray(organizationMemberships.role, ["owner", "editor"]),
+        ),
+      )
+      .orderBy(
+        desc(organizations.createdAt),
+        desc(models.createdAt),
+        desc(modelVersions.createdAt),
+      ),
+  );
+}
+
+export async function authorizeDocumentGeneration(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+) {
+  return withUserContext(userSubject, async (tx) => {
+    const membership = await assertModelAccess(
+      tx,
+      userSubject,
+      organizationId,
+      modelId,
+    );
+    requireEditor(membership.role);
+
+    const [modelVersion] = await tx
+      .select({
+        modelName: models.name,
+        providerName: models.providerName,
+        versionLabel: modelVersions.versionLabel,
+        releaseDate: modelVersions.releaseDate,
+      })
+      .from(modelVersions)
+      .innerJoin(models, eq(models.id, modelVersions.modelId))
+      .where(
+        and(
+          eq(modelVersions.id, modelVersionId),
+          eq(modelVersions.modelId, modelId),
+          eq(modelVersions.organizationId, organizationId),
+          eq(models.organizationId, organizationId),
+        ),
+      )
+      .limit(1);
+    if (!modelVersion)
+      throw new WorkspaceAccessError(404, "model_version_not_found");
+
+    return { allowed: true as const, ...modelVersion };
+  });
+}
+
+export async function listModelVersions(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+) {
+  return withUserContext(userSubject, async (tx) => {
+    await assertModelAccess(tx, userSubject, organizationId, modelId);
+    return tx
+      .select({
+        id: modelVersions.id,
+        organizationId: modelVersions.organizationId,
+        modelId: modelVersions.modelId,
+        versionLabel: modelVersions.versionLabel,
+        releaseDate: modelVersions.releaseDate,
+        createdAt: modelVersions.createdAt,
+      })
+      .from(modelVersions)
+      .where(
+        and(
+          eq(modelVersions.organizationId, organizationId),
+          eq(modelVersions.modelId, modelId),
+        ),
+      )
+      .orderBy(desc(modelVersions.createdAt));
+  });
+}
+
+export async function createModelVersion(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  input: { versionLabel: string; releaseDate?: string },
+) {
+  return withUserContext(userSubject, async (tx) => {
+    const membership = await assertModelAccess(
+      tx,
+      userSubject,
+      organizationId,
+      modelId,
+    );
+    requireEditor(membership.role);
+    const [version] = await tx
+      .insert(modelVersions)
+      .values({
+        organizationId,
+        modelId,
+        versionLabel: input.versionLabel,
+        releaseDate: input.releaseDate
+          ? new Date(`${input.releaseDate}T00:00:00.000Z`)
+          : null,
+        createdBySubject: userSubject,
+      })
+      .returning({
+        id: modelVersions.id,
+        organizationId: modelVersions.organizationId,
+        modelId: modelVersions.modelId,
+        versionLabel: modelVersions.versionLabel,
+        releaseDate: modelVersions.releaseDate,
+        createdAt: modelVersions.createdAt,
+      });
+    if (!version) throw new Error("Model version insert returned no row");
+    return version;
+  });
+}
+
+export async function listDocuments(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  documentType: "annex_xi" | "model_card" | "risk_assessment",
+) {
+  return withUserContext(userSubject, async (tx) => {
+    await assertModelAccess(tx, userSubject, organizationId, modelId);
+    return tx
+      .select({
+        id: documentVersions.id,
+        modelVersionId: documentVersions.modelVersionId,
+        documentType: documentVersions.documentType,
+        versionNumber: documentVersions.versionNumber,
+        status: documentVersions.status,
+        content: documentVersions.content,
+        generationMetadata: documentVersions.generationMetadata,
+        createdAt: documentVersions.createdAt,
+        createdBySubject: documentVersions.createdBySubject,
+      })
+      .from(documentVersions)
+      .where(
+        and(
+          eq(documentVersions.organizationId, organizationId),
+          eq(documentVersions.modelId, modelId),
+          eq(documentVersions.modelVersionId, modelVersionId),
+          eq(documentVersions.documentType, documentType),
+        ),
+      )
+      .orderBy(desc(documentVersions.versionNumber));
+  });
+}
+
+export async function listDocumentAuditEvents(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  documentId: string,
+) {
+  return withUserContext(userSubject, async (tx) => {
+    await assertModelAccess(tx, userSubject, organizationId, modelId);
+    const [document] = await tx
+      .select({ id: documentVersions.id })
+      .from(documentVersions)
+      .where(
+        and(
+          eq(documentVersions.id, documentId),
+          eq(documentVersions.organizationId, organizationId),
+          eq(documentVersions.modelId, modelId),
+          eq(documentVersions.modelVersionId, modelVersionId),
+        ),
+      )
+      .limit(1);
+    if (!document) throw new WorkspaceAccessError(404, "document_not_found");
+
+    return tx
+      .select({
+        id: auditEvents.id,
+        actorSubject: auditEvents.actorSubject,
+        action: auditEvents.action,
+        entityType: auditEvents.entityType,
+        entityId: auditEvents.entityId,
+        fromStatus: auditEvents.fromStatus,
+        toStatus: auditEvents.toStatus,
+        comment: auditEvents.comment,
+        occurredAt: auditEvents.occurredAt,
+      })
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.organizationId, organizationId),
+          eq(auditEvents.entityId, documentId),
+        ),
+      )
+      .orderBy(desc(auditEvents.occurredAt));
+  });
+}
+
+export async function listDocumentClaimEvidence(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  documentId: string,
+) {
+  return withUserContext(userSubject, async (tx) => {
+    await assertModelAccess(tx, userSubject, organizationId, modelId);
+    const [document] = await tx.select({ id: documentVersions.id })
+      .from(documentVersions)
+      .where(and(
+        eq(documentVersions.id, documentId),
+        eq(documentVersions.organizationId, organizationId),
+        eq(documentVersions.modelId, modelId),
+        eq(documentVersions.modelVersionId, modelVersionId),
+      )).limit(1);
+    if (!document) throw new WorkspaceAccessError(404, "document_not_found");
+    const links = await tx.select({
+      claimId: documentClaimEvidence.claimId,
+      evidenceId: evidenceItems.id,
+      sourceName: evidenceItems.sourceName,
+      sourceLocation: evidenceItems.sourceLocation,
+      sourceType: evidenceItems.sourceType,
+      sourceValue: evidenceItems.sourceValue,
+      reviewStatus: evidenceItems.reviewStatus,
+      reviewedAt: evidenceItems.reviewedAt,
+      linkedAt: documentClaimEvidence.linkedAt,
+    }).from(documentClaimEvidence)
+      .innerJoin(evidenceItems, eq(evidenceItems.id, documentClaimEvidence.evidenceId))
+      .where(and(
+        eq(documentClaimEvidence.organizationId, organizationId),
+        eq(documentClaimEvidence.modelId, modelId),
+        eq(documentClaimEvidence.modelVersionId, modelVersionId),
+        eq(documentClaimEvidence.documentId, documentId),
+      )).orderBy(desc(documentClaimEvidence.linkedAt));
+    const evidenceIds = [...new Set(links.map((link) => link.evidenceId))];
+    const history = evidenceIds.length
+      ? await tx.select({
+          id: auditEvents.id,
+          entityId: auditEvents.entityId,
+          action: auditEvents.action,
+          comment: auditEvents.comment,
+          occurredAt: auditEvents.occurredAt,
+        }).from(auditEvents).where(and(
+          eq(auditEvents.organizationId, organizationId),
+          inArray(auditEvents.entityId, evidenceIds),
+        )).orderBy(desc(auditEvents.occurredAt))
+      : [];
+    return links.map((link) => ({
+      ...link,
+      history: history.filter((event) => event.entityId === link.evidenceId),
+    }));
+  });
+}
+
+export async function listModelVersionEvidence(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+) {
+  return withUserContext(userSubject, async (tx) => {
+    await assertModelAccess(tx, userSubject, organizationId, modelId);
+    const [version] = await tx.select({ id: modelVersions.id }).from(modelVersions).where(and(
+      eq(modelVersions.id, modelVersionId),
+      eq(modelVersions.organizationId, organizationId),
+      eq(modelVersions.modelId, modelId),
+    )).limit(1);
+    if (!version) throw new WorkspaceAccessError(404, "model_version_not_found");
+    return tx.select({
+      id: evidenceItems.id,
+      sourceName: evidenceItems.sourceName,
+      sourceLocation: evidenceItems.sourceLocation,
+      sourceType: evidenceItems.sourceType,
+      sourceValue: evidenceItems.sourceValue,
+      reviewStatus: evidenceItems.reviewStatus,
+      createdAt: evidenceItems.createdAt,
+    }).from(evidenceItems).where(and(
+      eq(evidenceItems.organizationId, organizationId),
+      eq(evidenceItems.modelId, modelId),
+      eq(evidenceItems.modelVersionId, modelVersionId),
+    )).orderBy(desc(evidenceItems.createdAt)).limit(100);
+  });
+}
+
+export async function listDocumentClaims(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  documentId: string,
+) {
+  return withUserContext(userSubject, async (tx) => {
+    await assertModelAccess(tx, userSubject, organizationId, modelId);
+    const [document] = await tx.select({ id: documentVersions.id })
+      .from(documentVersions)
+      .where(and(
+        eq(documentVersions.id, documentId),
+        eq(documentVersions.organizationId, organizationId),
+        eq(documentVersions.modelId, modelId),
+        eq(documentVersions.modelVersionId, modelVersionId),
+      )).limit(1);
+    if (!document) throw new WorkspaceAccessError(404, "document_not_found");
+    return tx.select({
+      claimId: documentClaims.claimId,
+      claimText: documentClaims.claimText,
+      section: documentClaims.section,
+      ruleCitation: documentClaims.ruleCitation,
+      ruleVersion: documentClaims.ruleVersion,
+      origin: documentClaims.origin,
+      createdAt: documentClaims.createdAt,
+    }).from(documentClaims).where(and(
+      eq(documentClaims.organizationId, organizationId),
+      eq(documentClaims.modelId, modelId),
+      eq(documentClaims.modelVersionId, modelVersionId),
+      eq(documentClaims.documentId, documentId),
+    )).orderBy(desc(documentClaims.createdAt));
+  });
+}
+
+export async function createDocumentClaim(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  documentId: string,
+  input: { claimId: string; claimText: string; section: string; ruleCitation?: string; ruleVersion?: string },
+) {
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+    requireEditor(membership.role);
+    return contextTx.transaction(async (tx) => {
+      const [document] = await tx.select({ id: documentVersions.id, status: documentVersions.status })
+        .from(documentVersions)
+        .where(and(
+          eq(documentVersions.id, documentId),
+          eq(documentVersions.organizationId, organizationId),
+          eq(documentVersions.modelId, modelId),
+          eq(documentVersions.modelVersionId, modelVersionId),
+        )).limit(1).for("update");
+      if (!document) throw new WorkspaceAccessError(404, "document_not_found");
+      if (document.status !== "draft" && document.status !== "changes_requested")
+        throw new WorkspaceAccessError(409, "document_locked_for_review");
+      const [claim] = await tx.insert(documentClaims).values({
+        organizationId, modelId, modelVersionId, documentId,
+        claimId: input.claimId,
+        claimText: input.claimText,
+        section: input.section,
+        ruleCitation: input.ruleCitation || null,
+        ruleVersion: input.ruleVersion || null,
+        createdBySubject: userSubject,
+      }).returning({
+        claimId: documentClaims.claimId,
+        claimText: documentClaims.claimText,
+        section: documentClaims.section,
+        ruleCitation: documentClaims.ruleCitation,
+        ruleVersion: documentClaims.ruleVersion,
+        createdAt: documentClaims.createdAt,
+      });
+      if (!claim) throw new Error("Document claim insert returned no row");
+      await tx.insert(auditEvents).values({
+        organizationId, actorSubject: userSubject,
+        action: "document_claim_added", entityType: "document_version", entityId: documentId,
+      });
+      return claim;
+    });
+  });
+}
+
+export async function attachClaimEvidence(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  documentId: string,
+  input: { claimId: string; sourceName: string; sourceLocation: string },
+) {
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+    requireEditor(membership.role);
+    return contextTx.transaction(async (tx) => {
+      const [document] = await tx.select({ id: documentVersions.id, status: documentVersions.status })
+        .from(documentVersions)
+        .where(and(
+          eq(documentVersions.id, documentId),
+          eq(documentVersions.organizationId, organizationId),
+          eq(documentVersions.modelId, modelId),
+          eq(documentVersions.modelVersionId, modelVersionId),
+        )).limit(1).for("update");
+      if (!document) throw new WorkspaceAccessError(404, "document_not_found");
+      if (document.status !== "draft" && document.status !== "changes_requested")
+        throw new WorkspaceAccessError(409, "document_locked_for_review");
+      const [claim] = await tx.select({ claimId: documentClaims.claimId }).from(documentClaims).where(and(
+        eq(documentClaims.organizationId, organizationId),
+        eq(documentClaims.modelId, modelId),
+        eq(documentClaims.modelVersionId, modelVersionId),
+        eq(documentClaims.documentId, documentId),
+        eq(documentClaims.claimId, input.claimId),
+      )).limit(1);
+      if (!claim) throw new WorkspaceAccessError(400, "claim_not_found_in_document");
+
+      const [evidence] = await tx.insert(evidenceItems).values({
+        organizationId, modelId, modelVersionId,
+        sourceName: input.sourceName,
+        sourceLocation: input.sourceLocation,
+        createdBySubject: userSubject,
+      }).returning({ id: evidenceItems.id });
+      if (!evidence) throw new Error("Evidence insert returned no row");
+      await tx.insert(documentClaimEvidence).values({
+        organizationId, modelId, modelVersionId, documentId,
+        claimId: input.claimId, evidenceId: evidence.id, linkedBySubject: userSubject,
+      });
+      await tx.insert(auditEvents).values({
+        organizationId, actorSubject: userSubject,
+        action: "claim_evidence_attached", entityType: "evidence_item", entityId: evidence.id,
+      });
+      return { evidenceId: evidence.id, claimId: input.claimId, reviewStatus: "unreviewed" as const };
+    });
+  });
+}
+
+export async function linkExistingClaimEvidence(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  documentId: string,
+  input: { claimId: string; evidenceId: string },
+) {
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+    requireEditor(membership.role);
+    return contextTx.transaction(async (tx) => {
+      const [document] = await tx.select({ id: documentVersions.id, status: documentVersions.status })
+        .from(documentVersions)
+        .where(and(
+          eq(documentVersions.id, documentId),
+          eq(documentVersions.organizationId, organizationId),
+          eq(documentVersions.modelId, modelId),
+          eq(documentVersions.modelVersionId, modelVersionId),
+        )).limit(1).for("update");
+      if (!document) throw new WorkspaceAccessError(404, "document_not_found");
+      if (document.status !== "draft" && document.status !== "changes_requested")
+        throw new WorkspaceAccessError(409, "document_locked_for_review");
+      const [claim] = await tx.select({ claimId: documentClaims.claimId }).from(documentClaims).where(and(
+        eq(documentClaims.organizationId, organizationId),
+        eq(documentClaims.modelId, modelId),
+        eq(documentClaims.modelVersionId, modelVersionId),
+        eq(documentClaims.documentId, documentId),
+        eq(documentClaims.claimId, input.claimId),
+      )).limit(1);
+      if (!claim) throw new WorkspaceAccessError(400, "claim_not_found_in_document");
+      const [evidence] = await tx.select({ id: evidenceItems.id }).from(evidenceItems).where(and(
+        eq(evidenceItems.id, input.evidenceId),
+        eq(evidenceItems.organizationId, organizationId),
+        eq(evidenceItems.modelId, modelId),
+        eq(evidenceItems.modelVersionId, modelVersionId),
+      )).limit(1);
+      if (!evidence) throw new WorkspaceAccessError(400, "evidence_not_found_in_model_version");
+
+      await tx.insert(documentClaimEvidence).values({
+        organizationId, modelId, modelVersionId, documentId,
+        claimId: input.claimId, evidenceId: input.evidenceId, linkedBySubject: userSubject,
+      });
+      await tx.insert(auditEvents).values({
+        organizationId, actorSubject: userSubject,
+        action: "claim_evidence_attached", entityType: "evidence_item", entityId: input.evidenceId,
+      });
+      return { evidenceId: input.evidenceId, claimId: input.claimId, reviewStatus: "unreviewed" as const };
+    });
+  });
+}
+
+export async function reviewEvidenceReference(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  evidenceId: string,
+  status: "reviewed" | "conflicting",
+  comment?: string,
+) {
+  const normalizedComment = comment?.trim();
+  if (
+    (status === "conflicting" && !normalizedComment) ||
+    (normalizedComment && normalizedComment.length > 2000)
+  ) {
+    throw new WorkspaceAccessError(400, status === "conflicting" ? "conflict_comment_required" : "review_comment_too_long");
+  }
+
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+    if (membership.role !== "owner" && membership.role !== "reviewer")
+      throw new WorkspaceAccessError(403, "insufficient_role");
+    return contextTx.transaction(async (tx) => {
+      const [evidence] = await tx.select({ reviewStatus: evidenceItems.reviewStatus, createdBySubject: evidenceItems.createdBySubject })
+        .from(evidenceItems)
+        .where(and(
+          eq(evidenceItems.id, evidenceId),
+          eq(evidenceItems.organizationId, organizationId),
+          eq(evidenceItems.modelId, modelId),
+          eq(evidenceItems.modelVersionId, modelVersionId),
+        )).limit(1).for("update");
+      if (!evidence) throw new WorkspaceAccessError(404, "evidence_not_found");
+      if (evidence.createdBySubject === userSubject)
+        throw new WorkspaceAccessError(403, "self_review_not_allowed");
+      const [updated] = await tx.update(evidenceItems).set({
+        reviewStatus: status,
+        reviewedBySubject: userSubject,
+        reviewedAt: new Date(),
+      }).where(and(
+        eq(evidenceItems.id, evidenceId),
+        eq(evidenceItems.organizationId, organizationId),
+      )).returning({ id: evidenceItems.id, reviewStatus: evidenceItems.reviewStatus, reviewedAt: evidenceItems.reviewedAt });
+      if (!updated) throw new Error("Evidence review update returned no row");
+      await tx.insert(auditEvents).values({
+        organizationId, actorSubject: userSubject,
+        action: status === "reviewed" ? "evidence_marked_reviewed" : "evidence_marked_conflicting",
+        entityType: "evidence_item", entityId: evidenceId,
+        ...(normalizedComment ? { comment: normalizedComment } : {}),
+      });
+      return updated;
+    });
+  });
+}
+
+export async function transitionDocumentReview(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  documentId: string,
+  action: "submit_for_review" | "request_changes" | "approve",
+  comment?: string,
+) {
+  const normalizedComment = comment?.trim();
+  if (
+    action === "request_changes" &&
+    (!normalizedComment || normalizedComment.length > 2000)
+  ) {
+    throw new WorkspaceAccessError(400, "review_comment_required");
+  }
+
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(
+      contextTx,
+      userSubject,
+      organizationId,
+      modelId,
+    );
+    return contextTx.transaction(async (tx) => {
+      const [document] = await tx
+        .select({
+          id: documentVersions.id,
+          status: documentVersions.status,
+          createdBySubject: documentVersions.createdBySubject,
+        })
+        .from(documentVersions)
+        .where(
+          and(
+            eq(documentVersions.id, documentId),
+            eq(documentVersions.organizationId, organizationId),
+            eq(documentVersions.modelId, modelId),
+            eq(documentVersions.modelVersionId, modelVersionId),
+          ),
+        )
+        .limit(1)
+        .for("update");
+      if (!document) throw new WorkspaceAccessError(404, "document_not_found");
+
+      const toStatus = resolveReviewTransition({
+        role: membership.role,
+        action,
+        currentStatus: document.status,
+        actorSubject: userSubject,
+        authorSubject: document.createdBySubject,
+      });
+
+      const [updated] = await tx
+        .update(documentVersions)
+        .set({ status: toStatus })
+        .where(
+          and(
+            eq(documentVersions.id, documentId),
+            eq(documentVersions.organizationId, organizationId),
+          ),
+        )
+        .returning({
+          id: documentVersions.id,
+          status: documentVersions.status,
+        });
+      if (!updated) throw new Error("Document status update returned no row");
+
+      await tx.insert(auditEvents).values({
+        organizationId,
+        actorSubject: userSubject,
+        action,
+        entityType: "document_version",
+        entityId: documentId,
+        fromStatus: document.status,
+        toStatus,
+        ...(action === "request_changes" ? { comment: normalizedComment! } : {}),
+      });
+      return updated;
+    });
+  });
+}
+
+export async function createDocumentDraft(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  input: {
+    documentType: "annex_xi" | "model_card" | "risk_assessment";
+    content: Record<string, unknown>;
+    generationMetadata: Record<string, unknown>;
+    evidenceIntake?: Array<{ field: string; value: string }>;
+  },
+) {
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(
+      contextTx,
+      userSubject,
+      organizationId,
+      modelId,
+    );
+    requireEditor(membership.role);
+
+    return contextTx.transaction(async (tx) => {
+      // Serialize sequence allocation for this exact model version and document type.
+      const lockKey = `${organizationId}:${modelId}:${modelVersionId}:${input.documentType}`;
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`,
+      );
+      const [modelVersion] = await tx
+        .select({ id: modelVersions.id })
+        .from(modelVersions)
+        .where(
+          and(
+            eq(modelVersions.id, modelVersionId),
+            eq(modelVersions.modelId, modelId),
+            eq(modelVersions.organizationId, organizationId),
+          ),
+        )
+        .limit(1);
+      if (!modelVersion)
+        throw new WorkspaceAccessError(404, "model_version_not_found");
+
+      const [latest] = await tx
+        .select({ versionNumber: documentVersions.versionNumber })
+        .from(documentVersions)
+        .where(
+          and(
+            eq(documentVersions.organizationId, organizationId),
+            eq(documentVersions.modelId, modelId),
+            eq(documentVersions.modelVersionId, modelVersionId),
+            eq(documentVersions.documentType, input.documentType),
+          ),
+        )
+        .orderBy(desc(documentVersions.versionNumber))
+        .limit(1);
+      const [document] = await tx
+        .insert(documentVersions)
+        .values({
+          organizationId,
+          modelId,
+          modelVersionId,
+          documentType: input.documentType,
+          versionNumber: (latest?.versionNumber ?? 0) + 1,
+          status: "draft",
+          content: input.content,
+          generationMetadata: input.generationMetadata,
+          createdBySubject: userSubject,
+        })
+        .returning({
+          id: documentVersions.id,
+          modelVersionId: documentVersions.modelVersionId,
+          documentType: documentVersions.documentType,
+          versionNumber: documentVersions.versionNumber,
+          status: documentVersions.status,
+          content: documentVersions.content,
+          generationMetadata: documentVersions.generationMetadata,
+          createdAt: documentVersions.createdAt,
+        });
+      if (!document) throw new Error("Document insert returned no row");
+      const evidenceMap = input.content.evidenceMap && typeof input.content.evidenceMap === "object"
+        ? (input.content.evidenceMap as { claims?: unknown }).claims
+        : null;
+      const initialClaims = Array.isArray(evidenceMap) ? evidenceMap.slice(0, 100).flatMap((value) => {
+        if (!value || typeof value !== "object") return [];
+        const claim = value as { id?: unknown; text?: unknown; section?: unknown; origin?: unknown; rule?: { citation?: unknown; version?: unknown } };
+        const claimId = typeof claim.id === "string" ? claim.id.trim().slice(0, 120) : "";
+        const claimText = typeof claim.text === "string" ? claim.text.trim().slice(0, 2000) : "";
+        const section = typeof claim.section === "string" ? claim.section.trim().slice(0, 160) : "Unspecified section";
+        if (!/^[A-Za-z0-9._:-]{1,120}$/.test(claimId) || !claimText || !section) return [];
+        const ruleCitation = typeof claim.rule?.citation === "string" ? claim.rule.citation.trim().slice(0, 180) : "";
+        const ruleVersion = typeof claim.rule?.version === "string" ? claim.rule.version.trim().slice(0, 80) : "";
+        return [{
+          organizationId, modelId, modelVersionId, documentId: document.id,
+          claimId, claimText, section,
+          origin: claim.origin === "draft_candidate" ? "draft_candidate" : "manual",
+          ruleCitation: ruleCitation || null,
+          ruleVersion: ruleVersion || null,
+          createdBySubject: userSubject,
+        }];
+      }) : [];
+      if (initialClaims.length) {
+        const uniqueClaims = [...new Map(initialClaims.map((claim) => [claim.claimId, claim])).values()];
+        await tx.insert(documentClaims).values(uniqueClaims);
+      }
+      const intakeEvidence = (input.evidenceIntake ?? []).slice(0, 100).flatMap((entry) => {
+        if (!entry || typeof entry.field !== "string" || typeof entry.value !== "string") return [];
+        const field = entry.field.trim().slice(0, 160);
+        if (!field || !entry.value.trim() || entry.value.length > 12000) return [];
+        return [{
+          organizationId, modelId, modelVersionId,
+          sourceName: "Generation intake answer",
+          sourceLocation: `Generation form · ${field}`.slice(0, 240),
+          sourceType: "generation_intake",
+          sourceValue: entry.value,
+          createdBySubject: userSubject,
+        }];
+      });
+      if (intakeEvidence.length) {
+        const insertedEvidence = await tx.insert(evidenceItems).values(intakeEvidence).returning({ id: evidenceItems.id });
+        if (insertedEvidence.length) {
+          await tx.insert(auditEvents).values(insertedEvidence.map(({ id }) => ({
+            organizationId,
+            actorSubject: userSubject,
+            action: "generation_intake_evidence_recorded",
+            entityType: "evidence_item",
+            entityId: id,
+          })));
+        }
+      }
+      await tx.insert(auditEvents).values({
+        organizationId,
+        actorSubject: userSubject,
+        action: "document_draft_created",
+        entityType: "document_version",
+        entityId: document.id,
+        toStatus: "draft",
+      });
+      return document;
+    });
+  });
+}
+
+export async function listModelsForWorkspace(
+  userSubject: string,
+  organizationId: string,
+) {
+  return withUserContext(userSubject, async (tx) => {
+    await getMembership(tx, userSubject, organizationId);
+    return tx
+      .select({
+        id: models.id,
+        organizationId: models.organizationId,
+        name: models.name,
+        providerName: models.providerName,
+        createdAt: models.createdAt,
+      })
+      .from(models)
+      .where(eq(models.organizationId, organizationId))
+      .orderBy(desc(models.createdAt));
+  });
+}
+
+export async function createModelForWorkspace(
+  userSubject: string,
+  organizationId: string,
+  input: { name: string; providerName?: string },
+) {
+  return withUserContext(userSubject, async (tx) => {
+    const membership = await getMembership(tx, userSubject, organizationId);
+    if (membership.role !== "owner" && membership.role !== "editor") {
+      throw new WorkspaceAccessError(403, "insufficient_role");
+    }
+
+    const [model] = await tx
+      .insert(models)
+      .values({
+        organizationId,
+        name: input.name,
+        providerName: input.providerName || null,
+        createdBySubject: userSubject,
+      })
+      .returning({
+        id: models.id,
+        organizationId: models.organizationId,
+        name: models.name,
+        providerName: models.providerName,
+        createdAt: models.createdAt,
+      });
+    if (!model) throw new Error("Model insert returned no row");
+    return model;
+  });
+}
