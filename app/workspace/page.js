@@ -186,13 +186,16 @@ export default async function WorkspacePage({ searchParams }) {
                                               )}
                                               {canReview && (
                                                 <div className="mt-3 flex flex-wrap gap-2">
-                                                  <form action={transitionDocumentAction.bind(null, workspace.id, model.id, version.id, document.id, "approve")}>
-                                                    <p className="mb-2 max-w-md text-xs leading-5 text-muted">Approval records a document review decision; it does not certify evidence completeness or legal compliance.</p>
-                                                    {evidenceSummary.total > 0 && evidenceSummary.reviewed !== evidenceSummary.total && (
-                                                      <p role="note" className="mb-2 max-w-md rounded border border-hairline bg-bg p-2 text-xs leading-5 text-muted">
-                                                        Evidence still has open items: {evidenceSummary.needsEvidence} claims need evidence, {evidenceSummary.notReviewed} have unreviewed evidence, and {evidenceSummary.conflicting} have conflicts.
+                                                  <form action={transitionDocumentAction.bind(null, workspace.id, model.id, version.id, document.id, "approve")} className="max-w-md space-y-2">
+                                                    <p className="text-xs leading-5 text-muted">Approval records a document review decision; it does not certify evidence completeness or legal compliance. Your rationale is saved in the review history.</p>
+                                                    {evidenceSummary.total > 0 && (evidenceSummary.needsEvidence + evidenceSummary.notReviewed + evidenceSummary.conflicting > 0) && (
+                                                      <p role="note" className="rounded border border-amber-300 bg-amber-50 p-2 text-xs leading-5 text-amber-950">
+                                                        Evidence has open items: {evidenceSummary.needsEvidence} claims need evidence, {evidenceSummary.notReviewed} have unreviewed evidence, and {evidenceSummary.conflicting} have conflicts. Explain how these gaps affect your decision.
                                                       </p>
                                                     )}
+                                                    <label className="block text-xs font-medium text-ink">Approval rationale (required)
+                                                      <textarea name="comment" required minLength={1} maxLength={2000} rows={3} className="mt-1 w-full rounded-md border border-hairline bg-bg px-3 py-2 text-xs text-ink" placeholder="Record the review basis and how any open evidence items were handled." />
+                                                    </label>
                                                     <button className="rounded-md bg-accent px-3 py-2 text-xs font-semibold text-white">Approve</button>
                                                   </form>
                                                   <form action={transitionDocumentAction.bind(null, workspace.id, model.id, version.id, document.id, "request_changes")} className="mt-3 space-y-2">

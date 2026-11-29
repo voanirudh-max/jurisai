@@ -91,11 +91,14 @@ export async function transitionDocumentAction(
   const session = await auth();
   if (!session?.user) redirect("/login");
 
-  const comment = action === "request_changes"
+  const comment = action === "request_changes" || action === "approve"
     ? String(formData?.get("comment") ?? "").trim()
     : undefined;
   if (action === "request_changes" && (!comment || comment.length > 2000)) {
     redirect("/workspace?error=Add%20review%20feedback%20(up%20to%202000%20characters)%20before%20requesting%20changes.");
+  }
+  if (action === "approve" && (!comment || comment.length > 2000)) {
+    redirect("/workspace?error=Add%20an%20approval%20rationale%20(up%20to%202000%20characters)%20before%20approving.");
   }
 
   try {

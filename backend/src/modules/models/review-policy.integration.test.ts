@@ -144,7 +144,12 @@ describe("document review transition and tenant isolation persistence", { skip: 
         (error) => error instanceof WorkspaceAccessError && error.statusCode === 403,
       );
       assert.equal((await transition(editorSubject, "submit_for_review")).status, "in_review");
-      assert.equal((await transition(reviewerSubject, "approve")).status, "approved");
+      await assert.rejects(
+        transition(reviewerSubject, "approve", "   "),
+        (error) => error instanceof WorkspaceAccessError && error.statusCode === 400 && error.message === "approval_rationale_required",
+      );
+      const approvalRationale = "Reviewed the evidence available; unresolved sources remain explicitly flagged for follow-up.";
+      assert.equal((await transition(reviewerSubject, "approve", approvalRationale)).status, "approved");
 
       const { rows: auditRows } = await pool.query(
         `SELECT actor_subject, action, from_status, to_status, comment
@@ -160,7 +165,7 @@ describe("document review transition and tenant isolation persistence", { skip: 
           [ownerSubject, "submit_for_review", "draft", "in_review", null],
           [reviewerSubject, "request_changes", "in_review", "changes_requested", "Please add source details."],
           [editorSubject, "submit_for_review", "changes_requested", "in_review", null],
-          [reviewerSubject, "approve", "in_review", "approved", null],
+          [reviewerSubject, "approve", "in_review", "approved", approvalRationale],
         ],
       );
 

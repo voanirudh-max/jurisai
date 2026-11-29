@@ -91,6 +91,7 @@ export default function SyntheticReviewDemo() {
   const [audit, setAudit] = useState(INITIAL_AUDIT);
   const [documentStatus, setDocumentStatus] = useState("draft");
   const [feedback, setFeedback] = useState("");
+  const [approvalRationale, setApprovalRationale] = useState("");
   const [conflictNotes, setConflictNotes] = useState({});
   const [error, setError] = useState("");
 
@@ -159,9 +160,15 @@ export default function SyntheticReviewDemo() {
   }
 
   function approve() {
+    const rationale = approvalRationale.trim();
+    if (!rationale) {
+      setError("Add an approval rationale before approving.");
+      return;
+    }
     setError("");
     setDocumentStatus("approved");
-    record("Approved document workflow state", "Approval records a reviewer decision; it does not certify accuracy or legal compliance.");
+    setApprovalRationale("");
+    record("Approved document workflow state", `${rationale}\n\nApproval records a reviewer decision; it does not certify accuracy or legal compliance.`);
   }
 
   function resetDemo() {
@@ -170,6 +177,7 @@ export default function SyntheticReviewDemo() {
     setAudit(INITIAL_AUDIT);
     setDocumentStatus("draft");
     setFeedback("");
+    setApprovalRationale("");
     setConflictNotes({});
     setError("");
   }
@@ -316,6 +324,9 @@ export default function SyntheticReviewDemo() {
                     </div>
                     <label className="block text-xs font-medium text-ink" htmlFor="review-feedback">Review feedback · required to request changes
                       <textarea id="review-feedback" value={feedback} onChange={(event) => setFeedback(event.target.value)} maxLength={2000} rows={2} className="mt-1.5 w-full rounded-md border border-hairline bg-bg px-3 py-2 text-xs font-normal" placeholder="Point to the claim or section and describe the change needed." />
+                    </label>
+                    <label className="block text-xs font-medium text-ink" htmlFor="approval-rationale">Approval rationale · required and saved to review history
+                      <textarea id="approval-rationale" value={approvalRationale} onChange={(event) => setApprovalRationale(event.target.value)} maxLength={2000} rows={2} className="mt-1.5 w-full rounded-md border border-hairline bg-bg px-3 py-2 text-xs font-normal" placeholder="Record the review basis and how any open evidence items were handled." />
                     </label>
                     <div className="flex flex-wrap gap-2">
                       <button type="button" onClick={requestChanges} className="rounded-md border border-hairline bg-surface px-3.5 py-2 text-xs font-medium hover:border-accent">Request changes</button>

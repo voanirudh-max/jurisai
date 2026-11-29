@@ -1,8 +1,10 @@
 # ADR 0001: Cloud foundation for JurisAI
 
-- **Status:** Implementation in progress; auth/workspace app scaffold added, hosted services not connected
+- **Status:** Superseded by [ADR 0002: JurisAI-owned application backend](./0002-owned-backend.md)
 - **Date:** 2026-11-19
 - **Decision owner:** JurisAI project owner
+
+This ADR records the original Supabase proposal for historical context. ADR 0002 replaces that platform decision with a JurisAI-owned backend using the AWS deployment shape described there. The implementation details below describe the proposal at the time and are not current architecture instructions.
 
 ## Context
 

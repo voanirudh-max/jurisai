@@ -62,7 +62,10 @@ const documentParams = versionParams.extend({ documentId: z.string().uuid() });
 const evidenceParams = versionParams.extend({ evidenceId: z.string().uuid() });
 const documentTransitionBody = z.discriminatedUnion("action", [
   z.object({ action: z.literal("submit_for_review") }).strict(),
-  z.object({ action: z.literal("approve") }).strict(),
+  z.object({
+    action: z.literal("approve"),
+    comment: z.string().trim().min(1).max(2000),
+  }).strict(),
   z.object({
     action: z.literal("request_changes"),
     comment: z.string().trim().min(1).max(2000),
@@ -577,7 +580,7 @@ export async function registerWorkspaceRoutes(
           params.data.modelVersionId,
           params.data.documentId,
           body.data.action,
-          body.data.action === "request_changes" ? body.data.comment : undefined,
+          body.data.action === "submit_for_review" ? undefined : body.data.comment,
         );
       } catch (error) {
         if (error instanceof WorkspaceAccessError)

@@ -622,11 +622,11 @@ export async function transitionDocumentReview(
   comment?: string,
 ) {
   const normalizedComment = comment?.trim();
-  if (
-    action === "request_changes" &&
-    (!normalizedComment || normalizedComment.length > 2000)
-  ) {
+  if (action === "request_changes" && (!normalizedComment || normalizedComment.length > 2000)) {
     throw new WorkspaceAccessError(400, "review_comment_required");
+  }
+  if (action === "approve" && (!normalizedComment || normalizedComment.length > 2000)) {
+    throw new WorkspaceAccessError(400, "approval_rationale_required");
   }
 
   return withUserContext(userSubject, async (contextTx) => {
@@ -687,7 +687,7 @@ export async function transitionDocumentReview(
         entityId: documentId,
         fromStatus: document.status,
         toStatus,
-        ...(action === "request_changes" ? { comment: normalizedComment! } : {}),
+        ...(action === "submit_for_review" ? {} : { comment: normalizedComment! }),
       });
       return updated;
     });
