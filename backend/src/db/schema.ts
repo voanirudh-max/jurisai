@@ -19,6 +19,7 @@ export const organizationRole = pgEnum("organization_role", ["owner", "editor", 
 export const documentType = pgEnum("document_type", ["annex_xi", "model_card", "risk_assessment"]);
 export const documentStatus = pgEnum("document_status", ["draft", "in_review", "changes_requested", "approved", "superseded"]);
 export const evidenceReviewStatus = pgEnum("evidence_review_status", ["unreviewed", "reviewed", "conflicting"]);
+export const obligationStatus = pgEnum("obligation_status", ["missing", "in_progress", "ready_for_review", "approved"]);
 
 export const organizations = pgTable("organizations", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -156,6 +157,62 @@ export const documentClaims = pgTable(
       columns: [table.organizationId, table.modelId, table.modelVersionId, table.documentId],
       foreignColumns: [documentVersions.organizationId, documentVersions.modelId, documentVersions.modelVersionId, documentVersions.id],
       name: "document_claims_document_fk",
+    }).onDelete("cascade"),
+  ],
+);
+
+export const workspaceObligations = pgTable(
+  "workspace_obligations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").notNull(),
+    modelId: uuid("model_id").notNull(),
+    modelVersionId: uuid("model_version_id").notNull(),
+    obligationKey: varchar("obligation_key", { length: 80 }).notNull(),
+    status: obligationStatus("status").notNull().default("missing"),
+    assigneeSubject: varchar("assignee_subject", { length: 255 }),
+    updatedBySubject: varchar("updated_by_subject", { length: 255 }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique("workspace_obligations_scope_key_unique").on(table.organizationId, table.modelId, table.modelVersionId, table.obligationKey),
+    unique("workspace_obligations_scope_id_unique").on(table.organizationId, table.modelId, table.modelVersionId, table.id),
+    foreignKey({
+      columns: [table.organizationId, table.modelId, table.modelVersionId],
+      foreignColumns: [modelVersions.organizationId, modelVersions.modelId, modelVersions.id],
+      name: "workspace_obligations_version_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.organizationId, table.assigneeSubject],
+      foreignColumns: [organizationMemberships.organizationId, organizationMemberships.userSubject],
+      name: "workspace_obligations_assignee_membership_fk",
+    }).onDelete("set null"),
+  ],
+);
+
+export const obligationClaimLinks = pgTable(
+  "obligation_claim_links",
+  {
+    organizationId: uuid("organization_id").notNull(),
+    modelId: uuid("model_id").notNull(),
+    modelVersionId: uuid("model_version_id").notNull(),
+    obligationId: uuid("obligation_id").notNull(),
+    documentId: uuid("document_id").notNull(),
+    claimId: varchar("claim_id", { length: 120 }).notNull(),
+    linkedBySubject: varchar("linked_by_subject", { length: 255 }).notNull(),
+    linkedAt: timestamp("linked_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.obligationId, table.documentId, table.claimId] }),
+    foreignKey({
+      columns: [table.organizationId, table.modelId, table.modelVersionId, table.obligationId],
+      foreignColumns: [workspaceObligations.organizationId, workspaceObligations.modelId, workspaceObligations.modelVersionId, workspaceObligations.id],
+      name: "obligation_claim_links_obligation_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.organizationId, table.modelId, table.modelVersionId, table.documentId, table.claimId],
+      foreignColumns: [documentClaims.organizationId, documentClaims.modelId, documentClaims.modelVersionId, documentClaims.documentId, documentClaims.claimId],
+      name: "obligation_claim_links_claim_fk",
     }).onDelete("cascade"),
   ],
 );

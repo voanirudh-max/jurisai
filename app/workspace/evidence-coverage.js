@@ -80,7 +80,7 @@ export function readEvidenceMap(content, storedClaims = []) {
   return [...mergedStored, ...embedded.filter((claim) => !storedIds.has(claim.id))].slice(0, 100);
 }
 
-export function EvidenceCoverage({ content, storedClaims = [], evidenceLinks = [], availableEvidence = [], attachAction, linkEvidenceAction, createClaimAction, reviewAction, canAttach = false, canReview = false }) {
+export function EvidenceCoverage({ content, storedClaims = [], evidenceLinks = [], availableEvidence = [], attachAction, linkEvidenceAction, createClaimAction, reviewAction, canAttach = false, canReview = false, documentId }) {
   const claims = readEvidenceMap(content, storedClaims);
   const summary = summarizeEvidenceCoverage(content, storedClaims, evidenceLinks);
 
@@ -160,7 +160,7 @@ export function EvidenceCoverage({ content, storedClaims = [], evidenceLinks = [
             const linkedEvidence = evidenceLinks.filter((item) => item.claimId === claim.id);
             const unlinkedEvidence = availableEvidence.filter((item) => !linkedEvidence.some((linked) => linked.evidenceId === item.id));
             return (
-              <li key={claim.id} className="rounded border border-hairline bg-surface p-3">
+              <li id={`claim-${documentId ? `${documentId}-` : ""}${encodeURIComponent(claim.id)}`} key={claim.id} className="rounded border border-hairline bg-surface p-3 scroll-mt-6">
                 <div className="flex flex-wrap justify-between gap-2">
                   {claim.section && <span className="text-xs text-muted">{claim.section}</span>}
                   <span className="text-xs font-medium text-ink">{status}</span>

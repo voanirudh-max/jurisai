@@ -27,6 +27,19 @@ const INITIAL_CLAIMS = [
   },
 ];
 
+const INITIAL_OBLIGATIONS = [
+  { key: "model_overview", section: "Annex XI Section 1 point 1", title: "General model description", status: "in_progress", assignee: "Model team", claimIds: [] },
+  { key: "architecture_design", section: "Annex XI Section 1 point 2(b)", title: "Architecture and design specifications", status: "in_progress", assignee: "Model team", claimIds: ["architecture"] },
+  { key: "training_validation_data", section: "Annex XI Section 1 point 2(c)", title: "Training, testing, and validation data", status: "missing", assignee: "", claimIds: ["training-data"] },
+  { key: "evaluation_testing", section: "Annex XI Section 2 point 1 · systemic risk", title: "Evaluation and testing", status: "missing", assignee: "", claimIds: [] },
+  { key: "risk_management", section: "Annex XI Section 2 point 1 · Article 55(1)(a)", title: "Risk and limitation management", status: "missing", assignee: "", claimIds: [] },
+  { key: "cybersecurity", section: "Article 55(1)(d) · systemic risk", title: "Cybersecurity measures", status: "missing", assignee: "", claimIds: [] },
+  { key: "compute_training", section: "Annex XI Section 1 point 2(d)", title: "Training computation", status: "in_progress", assignee: "Model team", claimIds: ["compute"] },
+  { key: "energy_consumption", section: "Annex XI Section 1 point 2(e)", title: "Training energy consumption", status: "missing", assignee: "", claimIds: [] },
+];
+const OBLIGATION_STATUSES = ["missing", "in_progress", "ready_for_review", "approved"];
+const OBLIGATION_TRANSITIONS = { missing: ["in_progress"], in_progress: ["missing", "ready_for_review"], ready_for_review: ["in_progress", "approved"], approved: ["in_progress"] };
+
 const INITIAL_EVIDENCE = [
   {
     id: "model-card",
@@ -85,9 +98,25 @@ function claimStatus(claim, evidence) {
   return "Evidence reviewed";
 }
 
+function obligationBlockers(obligation, claims, evidence) {
+  const linkedClaims = claims.filter((claim) => obligation.claimIds.includes(claim.id));
+  const blockers = new Set();
+  if (!linkedClaims.length) blockers.add("No linked claims");
+  for (const claim of linkedClaims) {
+    const linkedEvidence = evidence.filter((item) => claim.evidenceIds.includes(item.id));
+    if (!linkedEvidence.length) blockers.add("Claim needs evidence");
+    if (linkedEvidence.some((item) => item.reviewStatus === "unreviewed")) blockers.add("Evidence not reviewed");
+    if (linkedEvidence.some((item) => item.reviewStatus === "conflicting")) blockers.add("Conflicting evidence");
+  }
+  return [...blockers];
+}
+
 export default function SyntheticReviewDemo() {
   const [claims, setClaims] = useState(INITIAL_CLAIMS);
   const [evidence, setEvidence] = useState(INITIAL_EVIDENCE);
+  const [obligations, setObligations] = useState(INITIAL_OBLIGATIONS);
+  const [obligationStatusFilter, setObligationStatusFilter] = useState("all");
+  const [obligationSectionFilter, setObligationSectionFilter] = useState("all");
   const [audit, setAudit] = useState(INITIAL_AUDIT);
   const [documentStatus, setDocumentStatus] = useState("draft");
   const [feedback, setFeedback] = useState("");
@@ -141,6 +170,27 @@ export default function SyntheticReviewDemo() {
     record(`${evidenceStatusLabel(nextStatus)}: ${item.name}`, rationale);
   }
 
+  function updateObligation(obligation, formData) {
+    const nextStatus = String(formData.get("status") ?? obligation.status);
+    const assignee = String(formData.get("assignee") ?? obligation.assignee).trim();
+    const claimIds = formData.has("replaceClaims") ? formData.getAll("claimId").map(String) : obligation.claimIds;
+    const actorRole = documentStatus === "in_review" || documentStatus === "approved" ? "reviewer" : "editor";
+    const validTransition = nextStatus === obligation.status || (OBLIGATION_TRANSITIONS[obligation.status] ?? []).includes(nextStatus);
+    if (!OBLIGATION_STATUSES.includes(nextStatus) || !validTransition || (actorRole === "reviewer" && nextStatus !== "approved" && nextStatus !== obligation.status)) {
+      setError("That obligation transition is not available for the current demo role.");
+      return;
+    }
+    const next = { ...obligation, status: nextStatus, assignee, claimIds };
+    const blockers = obligationBlockers(next, claims, evidence);
+    if (["ready_for_review", "approved"].includes(nextStatus) && blockers.length) {
+      setError(`Address these workboard blockers before moving the obligation forward: ${blockers.join(", ")}.`);
+      return;
+    }
+    setObligations((current) => current.map((item) => item.key === obligation.key ? next : item));
+    setError("");
+    record(`Updated Annex XI obligation: ${obligation.title}`, JSON.stringify({ from: obligation.status, to: nextStatus, assignee, claimIds }));
+  }
+
   function submitForReview() {
     setError("");
     setDocumentStatus("in_review");
@@ -174,6 +224,9 @@ export default function SyntheticReviewDemo() {
   function resetDemo() {
     setClaims(INITIAL_CLAIMS);
     setEvidence(INITIAL_EVIDENCE);
+    setObligations(INITIAL_OBLIGATIONS);
+    setObligationStatusFilter("all");
+    setObligationSectionFilter("all");
     setAudit(INITIAL_AUDIT);
     setDocumentStatus("draft");
     setFeedback("");
@@ -184,6 +237,11 @@ export default function SyntheticReviewDemo() {
 
   const statusLabel = documentStatus.replaceAll("_", " ");
   const canEditLinks = documentStatus === "draft" || documentStatus === "changes_requested";
+  const obligationRole = documentStatus === "in_review" || documentStatus === "approved" ? "reviewer" : "editor";
+  const visibleObligations = obligations.filter((obligation) =>
+    (obligationStatusFilter === "all" || obligation.status === obligationStatusFilter) &&
+    (obligationSectionFilter === "all" || obligation.section === obligationSectionFilter),
+  );
 
   return (
     <main className="min-h-screen bg-bg px-4 py-6 text-ink sm:px-8 sm:py-10">
@@ -256,7 +314,7 @@ export default function SyntheticReviewDemo() {
                   const linked = evidence.filter((item) => claim.evidenceIds.includes(item.id));
                   const status = claimStatus(claim, evidence);
                   return (
-                    <li key={claim.id} className="rounded-md border border-hairline p-4">
+                    <li id={`demo-claim-${claim.id}`} key={claim.id} className="scroll-mt-6 rounded-md border border-hairline p-4">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
                           <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-dim">{claim.section}</p>
@@ -339,6 +397,54 @@ export default function SyntheticReviewDemo() {
                   <div role="status" className="rounded-md border border-hairline bg-bg p-3 text-xs leading-5 text-muted"><span className="font-semibold text-ink">Changes requested.</span> The model team can add or relink synthetic evidence, then resubmit for another review pass.</div>
                 )}
               </div>
+            </section>
+
+            <section className="rounded-lg border border-hairline bg-surface p-5 sm:p-6" aria-label="Annex XI obligation workboard">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-dim">Annex XI · synthetic workboard</p>
+                  <h2 className="font-serif mt-1 text-xl font-medium">Documentation obligations</h2>
+                  <p className="mt-1 max-w-xl text-[11px] leading-5 text-muted">Workflow planning aid only. It does not decide legal applicability or establish compliance.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <label className="text-[10px] text-muted">Status
+                    <select value={obligationStatusFilter} onChange={(event) => setObligationStatusFilter(event.target.value)} className="mt-1 block rounded border border-hairline bg-bg px-2 py-1.5 text-[11px]">
+                      <option value="all">All statuses</option>{OBLIGATION_STATUSES.map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-[10px] text-muted">Section
+                    <select value={obligationSectionFilter} onChange={(event) => setObligationSectionFilter(event.target.value)} className="mt-1 block rounded border border-hairline bg-bg px-2 py-1.5 text-[11px]">
+                      <option value="all">All sections</option>{[...new Set(obligations.map((item) => item.section))].map((section) => <option key={section} value={section}>{section}</option>)}
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <p className="mt-3 text-[10px] text-dim">Showing {visibleObligations.length} of {obligations.length} · {obligations.filter((item) => obligationBlockers(item, claims, evidence).length).length} with evidence blockers</p>
+              <ul className="mt-3 space-y-3">
+                {visibleObligations.map((obligation) => {
+                  const linkedClaims = claims.filter((claim) => obligation.claimIds.includes(claim.id));
+                  const blockers = obligationBlockers(obligation, claims, evidence);
+                  const evidenceCount = linkedClaims.reduce((total, claim) => total + evidence.filter((item) => claim.evidenceIds.includes(item.id)).length, 0);
+                  const allowedStatuses = [obligation.status, ...(OBLIGATION_TRANSITIONS[obligation.status] ?? [])]
+                    .filter((status, index, list) => list.indexOf(status) === index)
+                    .filter((status) => status === obligation.status || (obligationRole === "editor" && status !== "approved") || (obligationRole === "reviewer" && status === "approved" && obligation.status === "ready_for_review"));
+                  return <li key={obligation.key} className="rounded-md border border-hairline bg-bg p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div><p className="text-[9px] font-semibold uppercase tracking-wide text-dim">{obligation.section}</p><h3 className="mt-1 text-xs font-semibold">{obligation.title}</h3></div>
+                      <span className="rounded-full border border-hairline bg-surface px-2 py-1 text-[9px] capitalize">{obligation.status.replaceAll("_", " ")}</span>
+                    </div>
+                    <p className="mt-2 text-[10px] text-muted">{linkedClaims.length} linked claims · {evidenceCount} evidence records · {obligation.assignee || "Unassigned"}</p>
+                    {blockers.length > 0 && <ul className="mt-2 flex flex-wrap gap-1">{blockers.map((blocker) => <li key={blocker} className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[9px] text-amber-950">{blocker}</li>)}</ul>}
+                    {linkedClaims.length > 0 && <ul className="mt-2 space-y-1 text-[10px]">{linkedClaims.map((claim) => <li key={claim.id}><a href={`#demo-claim-${claim.id}`} className="text-accent underline decoration-dotted underline-offset-2">{claim.section} · {claim.text.slice(0, 110)}{claim.text.length > 110 ? "…" : ""}</a></li>)}</ul>}
+                    <form onSubmit={(event) => { event.preventDefault(); updateObligation(obligation, new FormData(event.currentTarget)); }} className="mt-3 grid gap-2 border-t border-hairline pt-3 sm:grid-cols-2">
+                      <label className="text-[10px] text-muted">Status<select name="status" defaultValue={obligation.status} className="mt-1 block w-full rounded border border-hairline bg-surface px-2 py-1.5 text-[10px]">{allowedStatuses.map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}</select></label>
+                      {obligationRole === "editor" && <label className="text-[10px] text-muted">Assignee<input name="assignee" defaultValue={obligation.assignee} maxLength={120} placeholder="Team or member" className="mt-1 block w-full rounded border border-hairline bg-surface px-2 py-1.5 text-[10px]" /></label>}
+                      {obligationRole === "editor" && <fieldset className="sm:col-span-2"><legend className="text-[10px] text-muted">Map claims</legend><input type="hidden" name="replaceClaims" value="1" /><div className="mt-1 grid gap-1 sm:grid-cols-2">{claims.map((claim) => <label key={claim.id} className="flex gap-2 rounded bg-surface px-2 py-1.5 text-[10px]"><input type="checkbox" name="claimId" value={claim.id} defaultChecked={obligation.claimIds.includes(claim.id)} /><span>{claim.section} · {claim.text.slice(0, 90)}</span></label>)}</div></fieldset>}
+                      <button className="w-fit rounded bg-accent px-3 py-1.5 text-[10px] font-semibold text-white">Save obligation</button>
+                    </form>
+                  </li>;
+                })}
+              </ul>
             </section>
 
             <section className="rounded-lg border border-hairline bg-surface p-5 sm:p-6">

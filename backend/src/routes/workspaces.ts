@@ -14,6 +14,9 @@ import {
   listDocumentClaimEvidence,
   listDocumentClaims,
   listModelVersionEvidence,
+  listAnnexXIObligations,
+  updateAnnexXIObligation,
+  listWorkspaceMembers,
   listGenerationContexts,
   listModelVersions,
   listModelsForWorkspace,
@@ -21,6 +24,7 @@ import {
   transitionDocumentReview,
   reviewEvidenceReference,
 } from "../modules/models/service.js";
+import { ANNEX_XI_OBLIGATIONS, type AnnexXIObligationKey } from "../modules/models/annex-xi-obligations.js";
 import {
   createWorkspaceForUser,
   listWorkspacesForUser,
@@ -60,6 +64,14 @@ const versionParams = z.object({
 });
 const documentParams = versionParams.extend({ documentId: z.string().uuid() });
 const evidenceParams = versionParams.extend({ evidenceId: z.string().uuid() });
+const obligationParams = versionParams.extend({ obligationKey: z.enum(ANNEX_XI_OBLIGATIONS.map((item) => item.key) as [string, ...string[]]) });
+const obligationQuery = z.object({ documentId: z.string().uuid().optional() });
+const obligationUpdateBody = z.object({
+  documentId: z.string().uuid().optional(),
+  status: z.enum(["missing", "in_progress", "ready_for_review", "approved"]).optional(),
+  assigneeSubject: z.string().trim().max(255).nullable().optional(),
+  claimIds: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
+}).strict().refine((value) => value.status !== undefined || value.assigneeSubject !== undefined || value.claimIds !== undefined, "At least one obligation field is required.");
 const documentTransitionBody = z.discriminatedUnion("action", [
   z.object({ action: z.literal("submit_for_review") }).strict(),
   z.object({
@@ -138,9 +150,48 @@ export async function registerWorkspaceRoutes(
     return listWorkspacesForUser(request.principal!.subject);
   });
 
+  app.get("/v1/workspaces/:organizationId/members", { preHandler: authenticate }, async (request, reply) => {
+    const params = organizationParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "invalid_request", issues: params.error.issues });
+    try { return await listWorkspaceMembers(request.principal!.subject, params.data.organizationId); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+
   app.get("/v1/generation-contexts", { preHandler: authenticate }, async (request) => {
     return listGenerationContexts(request.principal!.subject);
   });
+
+  app.get(
+    "/v1/workspaces/:organizationId/models/:modelId/versions/:modelVersionId/annex-xi-obligations",
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const params = versionParams.safeParse(request.params);
+      const query = obligationQuery.safeParse(request.query);
+      if (!params.success || !query.success) return reply.code(400).send({ error: "invalid_request" });
+      try {
+        return await listAnnexXIObligations(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, query.data.documentId);
+      } catch (error) {
+        if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
+
+  app.patch(
+    "/v1/workspaces/:organizationId/models/:modelId/versions/:modelVersionId/annex-xi-obligations/:obligationKey",
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const params = obligationParams.safeParse(request.params);
+      const body = obligationUpdateBody.safeParse(request.body);
+      if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_request" });
+      try {
+        return await updateAnnexXIObligation(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, params.data.obligationKey as AnnexXIObligationKey, body.data);
+      } catch (error) {
+        if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
 
   app.get(
     "/v1/workspaces/:organizationId/models/:modelId/versions/:modelVersionId/evidence",

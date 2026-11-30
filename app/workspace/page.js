@@ -13,12 +13,14 @@ import {
   revokeInvitationAction,
   reviewEvidenceAction,
   transitionDocumentAction,
+  updateAnnexXIObligationAction,
 } from "./actions";
 import { InvitationForm } from "./invitation-form";
 import { EvidenceCoverage, summarizeEvidenceCoverage } from "./evidence-coverage";
 import { ReleaseComparison } from "./release-comparison";
 import { ReviewPackageDownload } from "./review-package-download";
 import { buildReviewPackageData } from "./review-package-data";
+import { AnnexXIWorkboard } from "./annex-xi-workboard";
 
 export const dynamic = "force-dynamic";
 
@@ -33,11 +35,12 @@ export default async function WorkspacePage({ searchParams }) {
   try {
     workspaces = await backendRequest("/v1/workspaces");
     workspaces = await Promise.all(workspaces.map(async (workspace) => {
-      const [models, invitations] = await Promise.all([
+      const [models, invitations, members] = await Promise.all([
         backendRequest(`/v1/workspaces/${workspace.id}/models`),
         workspace.role === "owner"
           ? backendRequest(`/v1/workspaces/${workspace.id}/invitations`)
           : Promise.resolve([]),
+        backendRequest(`/v1/workspaces/${workspace.id}/members`),
       ]);
       const modelsWithVersions = await Promise.all(models.map(async (model) => {
         const versions = await backendRequest(
@@ -45,9 +48,10 @@ export default async function WorkspacePage({ searchParams }) {
         );
         const versionsWithDocuments = await Promise.all(versions.map(async (version) => {
           try {
-            const [documents, availableEvidence] = await Promise.all([
+            const [documents, availableEvidence, obligations] = await Promise.all([
               backendRequest(`/v1/workspaces/${workspace.id}/models/${model.id}/versions/${version.id}/documents?documentType=annex_xi`),
               backendRequest(`/v1/workspaces/${workspace.id}/models/${model.id}/versions/${version.id}/evidence`).catch(() => []),
+              backendRequest(`/v1/workspaces/${workspace.id}/models/${model.id}/versions/${version.id}/annex-xi-obligations`).catch(() => null),
             ]);
             const documentsWithAudit = await Promise.all(documents.map(async (document) => {
               try {
@@ -61,14 +65,14 @@ export default async function WorkspacePage({ searchParams }) {
                 return { ...document, audit: null, evidence: [], claims: [], availableEvidence };
               }
             }));
-            return { ...version, documents: documentsWithAudit, documentsUnavailable: false };
+            return { ...version, documents: documentsWithAudit, obligations, obligationsUnavailable: !obligations, documentsUnavailable: false };
           } catch {
-            return { ...version, documents: [], documentsUnavailable: true };
+            return { ...version, documents: [], obligations: null, obligationsUnavailable: true, documentsUnavailable: true };
           }
         }));
         return { ...model, versions: versionsWithDocuments };
       }));
-      return { ...workspace, models: modelsWithVersions, invitations };
+      return { ...workspace, models: modelsWithVersions, invitations, members };
     }));
   } catch (error) {
     apiError = error instanceof Error ? error.message : "The workspace service is unavailable.";
@@ -97,6 +101,7 @@ export default async function WorkspacePage({ searchParams }) {
         {params?.versionCreated && <p role="status" className="mt-5 rounded-md border border-hairline bg-surface p-3 text-sm text-muted">Model version created. It is now available in the generator when generation is enabled.</p>}
         {params?.reviewUpdated && <p role="status" className="mt-5 rounded-md border border-hairline bg-surface p-3 text-sm text-muted">{params.reviewUpdated === "request_changes" ? "Review feedback recorded and changes requested." : params.reviewUpdated === "approve" ? "Document approved." : "Document submitted for review."}</p>}
         {params?.evidenceUpdated && <p role="status" className="mt-5 rounded-md border border-hairline bg-surface p-3 text-sm text-muted">Evidence reference updated.</p>}
+        {params?.obligationUpdated && <p role="status" className="mt-5 rounded-md border border-hairline bg-surface p-3 text-sm text-muted">Annex XI obligation updated and recorded in history.</p>}
         {params?.accepted && <p role="status" className="mt-5 rounded-md border border-hairline bg-surface p-3 text-sm text-muted">Invitation accepted. Your workspace membership is active.</p>}
 
         <section className="mt-10">
@@ -133,6 +138,16 @@ export default async function WorkspacePage({ searchParams }) {
                                 {model.versions.map((version) => (
                                   <li key={version.id} className="rounded-md bg-bg p-3">
                                     <p className="font-medium text-ink">Version {version.versionLabel}{version.releaseDate ? ` · released ${version.releaseDate}` : ""}</p>
+                                    {version.obligationsUnavailable ? (
+                                      <p role="alert" className="mt-2 rounded border border-hairline bg-surface p-2 text-xs">Annex XI workboard is temporarily unavailable.</p>
+                                    ) : (
+                                      <AnnexXIWorkboard
+                                        obligations={version.obligations ?? []}
+                                        members={workspace.members}
+                                        role={workspace.role}
+                                        updateAction={updateAnnexXIObligationAction.bind(null, workspace.id, model.id, version.id)}
+                                      />
+                                    )}
                                     {version.documentsUnavailable ? (
                                       <p className="mt-2">Drafts and review history are temporarily unavailable.</p>
                                     ) : version.documents.length ? (
@@ -166,6 +181,7 @@ export default async function WorkspacePage({ searchParams }) {
                                                 </aside>
                                               )}
                                               <EvidenceCoverage
+                                                documentId={document.id}
                                                 content={document.content}
                                                 storedClaims={document.claims ?? []}
                                                 evidenceLinks={document.evidence ?? []}

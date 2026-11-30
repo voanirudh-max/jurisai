@@ -201,6 +201,40 @@ export async function reviewEvidenceAction(organizationId, modelId, modelVersion
   redirect("/workspace?evidenceUpdated=1");
 }
 
+export async function updateAnnexXIObligationAction(organizationId, modelId, modelVersionId, obligationKey, formData) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const allowedKeys = ["model_overview", "architecture_design", "training_validation_data", "evaluation_testing", "risk_management", "cybersecurity", "compute_training", "energy_consumption"];
+  const allowedStatuses = ["missing", "in_progress", "ready_for_review", "approved"];
+  const documentId = String(formData.get("documentId") ?? "").trim();
+  const status = String(formData.get("status") ?? "");
+  const assigneeSubject = String(formData.get("assigneeSubject") ?? "");
+  const claimIds = formData.getAll("claimId").map((value) => String(value));
+  if (![organizationId, modelId, modelVersionId].every((id) => uuid.test(id)) ||
+      (documentId && !uuid.test(documentId)) || !allowedKeys.includes(obligationKey) ||
+      !allowedStatuses.includes(status) || claimIds.length > 100 ||
+      claimIds.some((claimId) => !/^[A-Za-z0-9._:-]{1,120}$/.test(claimId)) || assigneeSubject.length > 255) {
+    redirect("/workspace?error=Invalid%20Annex%20XI%20obligation%20update.");
+  }
+  const session = await auth();
+  if (!session?.user) redirect("/login");
+  try {
+    await backendRequest(`/v1/workspaces/${organizationId}/models/${modelId}/versions/${modelVersionId}/annex-xi-obligations/${obligationKey}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        status,
+        ...(formData.has("assigneeSubject") ? { assigneeSubject: assigneeSubject || null } : {}),
+        ...(documentId ? { documentId } : {}),
+        ...(formData.has("replaceClaims") ? { claimIds } : {}),
+      }),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Obligation update was denied or could not be saved.";
+    redirect(`/workspace?error=${encodeURIComponent(message)}`);
+  }
+  revalidatePath("/workspace");
+  redirect("/workspace?obligationUpdated=1");
+}
+
 export async function createInvitationAction(organizationId, _previousState, formData) {
   const session = await auth();
   if (!session?.user) return { error: "Sign in to invite a workspace member." };

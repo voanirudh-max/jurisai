@@ -6,11 +6,14 @@ import {
   documentClaims,
   documentVersions,
   evidenceItems,
+  obligationClaimLinks,
   modelVersions,
   models,
   organizationMemberships,
   organizations,
+  workspaceObligations,
 } from "../../db/schema.js";
+import { ANNEX_XI_OBLIGATIONS, resolveObligationTransition, summarizeObligationBlockers, type AnnexXIObligationKey, type AnnexXIObligationStatus } from "./annex-xi-obligations.js";
 import {
   resolveReviewTransition,
   WorkspaceAccessError,
@@ -201,7 +204,314 @@ export async function createModelVersion(
         createdAt: modelVersions.createdAt,
       });
     if (!version) throw new Error("Model version insert returned no row");
+    await tx.insert(workspaceObligations).values(ANNEX_XI_OBLIGATIONS.map((obligation) => ({
+      organizationId,
+      modelId,
+      modelVersionId: version.id,
+      obligationKey: obligation.key,
+      updatedBySubject: userSubject,
+    }))).onConflictDoNothing();
     return version;
+  });
+}
+
+export async function listWorkspaceMembers(userSubject: string, organizationId: string) {
+  return withUserContext(userSubject, async (tx) => {
+    await getMembership(tx, userSubject, organizationId);
+    return tx.select({ subject: organizationMemberships.userSubject, role: organizationMemberships.role })
+      .from(organizationMemberships)
+      .where(eq(organizationMemberships.organizationId, organizationId))
+      .orderBy(organizationMemberships.role, organizationMemberships.userSubject);
+  });
+}
+
+async function findAnnexXIDocument(
+  tx: Parameters<Parameters<typeof withUserContext>[1]>[0],
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  documentId?: string,
+) {
+  const [document] = await tx.select({ id: documentVersions.id, status: documentVersions.status })
+    .from(documentVersions)
+    .where(and(
+      eq(documentVersions.organizationId, organizationId),
+      eq(documentVersions.modelId, modelId),
+      eq(documentVersions.modelVersionId, modelVersionId),
+      eq(documentVersions.documentType, "annex_xi"),
+      ...(documentId ? [eq(documentVersions.id, documentId)] : []),
+    ))
+    .orderBy(desc(documentVersions.versionNumber))
+    .limit(1);
+  if (documentId && !document) throw new WorkspaceAccessError(404, "document_not_found");
+  return document ?? null;
+}
+
+async function getObligationCoverage(
+  tx: Parameters<Parameters<typeof withUserContext>[1]>[0],
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  obligationId: string,
+  documentId?: string,
+) {
+  if (!documentId) return { claimIds: [] as string[], evidence: [] as { claimId: string; reviewStatus: "unreviewed" | "reviewed" | "conflicting" }[] };
+  const claimLinks = await tx.select({
+    claimId: obligationClaimLinks.claimId,
+    evidenceId: evidenceItems.id,
+    reviewStatus: evidenceItems.reviewStatus,
+  }).from(obligationClaimLinks)
+    .leftJoin(documentClaimEvidence, and(
+      eq(documentClaimEvidence.organizationId, obligationClaimLinks.organizationId),
+      eq(documentClaimEvidence.modelId, obligationClaimLinks.modelId),
+      eq(documentClaimEvidence.modelVersionId, obligationClaimLinks.modelVersionId),
+      eq(documentClaimEvidence.documentId, obligationClaimLinks.documentId),
+      eq(documentClaimEvidence.claimId, obligationClaimLinks.claimId),
+    ))
+    .leftJoin(evidenceItems, and(
+      eq(evidenceItems.id, documentClaimEvidence.evidenceId),
+      eq(evidenceItems.organizationId, organizationId),
+      eq(evidenceItems.modelId, modelId),
+      eq(evidenceItems.modelVersionId, modelVersionId),
+    ))
+    .where(and(
+      eq(obligationClaimLinks.organizationId, organizationId),
+      eq(obligationClaimLinks.modelId, modelId),
+      eq(obligationClaimLinks.modelVersionId, modelVersionId),
+      eq(obligationClaimLinks.obligationId, obligationId),
+      eq(obligationClaimLinks.documentId, documentId),
+    ));
+  const claimIds = [...new Set(claimLinks.map((item) => item.claimId))];
+  return {
+    claimIds,
+    evidence: claimLinks.filter((item) => item.evidenceId && item.reviewStatus).map((item) => ({
+      claimId: item.claimId,
+      reviewStatus: item.reviewStatus!,
+    })),
+  };
+}
+
+export async function listAnnexXIObligations(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  documentId?: string,
+) {
+  return withUserContext(userSubject, async (tx) => {
+    await assertModelAccess(tx, userSubject, organizationId, modelId);
+    const [version] = await tx.select({ id: modelVersions.id }).from(modelVersions).where(and(
+      eq(modelVersions.id, modelVersionId),
+      eq(modelVersions.organizationId, organizationId),
+      eq(modelVersions.modelId, modelId),
+    )).limit(1);
+    if (!version) throw new WorkspaceAccessError(404, "model_version_not_found");
+    const document = await findAnnexXIDocument(tx, organizationId, modelId, modelVersionId, documentId);
+    const rows = await tx.select({
+      id: workspaceObligations.id,
+      key: workspaceObligations.obligationKey,
+      status: workspaceObligations.status,
+      assigneeSubject: workspaceObligations.assigneeSubject,
+      updatedAt: workspaceObligations.updatedAt,
+    }).from(workspaceObligations).where(and(
+      eq(workspaceObligations.organizationId, organizationId),
+      eq(workspaceObligations.modelId, modelId),
+      eq(workspaceObligations.modelVersionId, modelVersionId),
+    ));
+    const claims = document ? await tx.select({
+      claimId: documentClaims.claimId,
+      text: documentClaims.claimText,
+      section: documentClaims.section,
+    }).from(documentClaims).where(and(
+      eq(documentClaims.organizationId, organizationId),
+      eq(documentClaims.modelId, modelId),
+      eq(documentClaims.modelVersionId, modelVersionId),
+      eq(documentClaims.documentId, document.id),
+    )) : [];
+    const links = document ? await tx.select({ obligationId: obligationClaimLinks.obligationId, claimId: obligationClaimLinks.claimId })
+      .from(obligationClaimLinks).where(and(
+        eq(obligationClaimLinks.organizationId, organizationId),
+        eq(obligationClaimLinks.modelId, modelId),
+        eq(obligationClaimLinks.modelVersionId, modelVersionId),
+        eq(obligationClaimLinks.documentId, document.id),
+      )) : [];
+    const evidence = document && links.length ? await tx.select({
+      obligationId: obligationClaimLinks.obligationId,
+      claimId: obligationClaimLinks.claimId,
+      evidenceId: evidenceItems.id,
+      reviewStatus: evidenceItems.reviewStatus,
+    }).from(obligationClaimLinks)
+      .innerJoin(documentClaimEvidence, and(
+        eq(documentClaimEvidence.organizationId, obligationClaimLinks.organizationId),
+        eq(documentClaimEvidence.modelId, obligationClaimLinks.modelId),
+        eq(documentClaimEvidence.modelVersionId, obligationClaimLinks.modelVersionId),
+        eq(documentClaimEvidence.documentId, obligationClaimLinks.documentId),
+        eq(documentClaimEvidence.claimId, obligationClaimLinks.claimId),
+      ))
+      .innerJoin(evidenceItems, and(
+        eq(evidenceItems.id, documentClaimEvidence.evidenceId),
+        eq(evidenceItems.organizationId, organizationId),
+        eq(evidenceItems.modelId, modelId),
+        eq(evidenceItems.modelVersionId, modelVersionId),
+      ))
+      .where(and(
+        eq(obligationClaimLinks.organizationId, organizationId),
+        eq(obligationClaimLinks.modelId, modelId),
+        eq(obligationClaimLinks.modelVersionId, modelVersionId),
+        eq(obligationClaimLinks.documentId, document.id),
+      )) : [];
+    const audit = rows.length ? await tx.select({
+      id: auditEvents.id,
+      entityId: auditEvents.entityId,
+      action: auditEvents.action,
+      actorSubject: auditEvents.actorSubject,
+      comment: auditEvents.comment,
+      occurredAt: auditEvents.occurredAt,
+    }).from(auditEvents).where(and(
+      eq(auditEvents.organizationId, organizationId),
+      eq(auditEvents.entityType, "annex_xi_obligation"),
+      inArray(auditEvents.entityId, rows.map((row) => row.id)),
+    )).orderBy(desc(auditEvents.occurredAt)) : [];
+
+    return ANNEX_XI_OBLIGATIONS.map((catalogItem) => {
+      const row = rows.find((item) => item.key === catalogItem.key);
+      if (!row) throw new Error(`Missing Annex XI obligation row: ${catalogItem.key}`);
+      const linkedClaimIds = [...new Set(links.filter((item) => item.obligationId === row.id).map((item) => item.claimId))];
+      const linkedEvidence = evidence.filter((item) => item.obligationId === row.id);
+      const blockers = summarizeObligationBlockers(linkedClaimIds, linkedEvidence);
+      return {
+        ...catalogItem,
+        id: row.id,
+        status: row.status,
+        assigneeSubject: row.assigneeSubject,
+        updatedAt: row.updatedAt,
+        documentId: document?.id ?? null,
+        documentStatus: document?.status ?? null,
+        claimCount: linkedClaimIds.length,
+        evidenceCount: new Set(linkedEvidence.map((item) => item.evidenceId)).size,
+        blockers,
+        allClaims: claims,
+        claims: linkedClaimIds.map((claimId) => {
+          const claim = claims.find((item) => item.claimId === claimId);
+          const claimEvidence = linkedEvidence.filter((item) => item.claimId === claimId);
+          return {
+            claimId,
+            text: claim?.text ?? "Claim unavailable",
+            section: claim?.section ?? "",
+            evidenceCount: new Set(claimEvidence.map((item) => item.evidenceId)).size,
+            blockers: summarizeObligationBlockers([claimId], claimEvidence),
+          };
+        }),
+        audit: audit.filter((event) => event.entityId === row.id),
+      };
+    });
+  });
+}
+
+export async function updateAnnexXIObligation(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  obligationKey: AnnexXIObligationKey,
+  input: { documentId?: string; status?: AnnexXIObligationStatus; assigneeSubject?: string | null; claimIds?: string[] },
+) {
+  if (!ANNEX_XI_OBLIGATIONS.some((item) => item.key === obligationKey)) throw new WorkspaceAccessError(404, "obligation_not_found");
+  if (input.claimIds && (input.claimIds.length > 100 || new Set(input.claimIds).size !== input.claimIds.length)) throw new WorkspaceAccessError(400, "invalid_obligation_claims");
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+    if (membership.role === "viewer") throw new WorkspaceAccessError(403, "insufficient_role");
+    const [version] = await contextTx.select({ id: modelVersions.id }).from(modelVersions).where(and(
+      eq(modelVersions.id, modelVersionId), eq(modelVersions.organizationId, organizationId), eq(modelVersions.modelId, modelId),
+    )).limit(1);
+    if (!version) throw new WorkspaceAccessError(404, "model_version_not_found");
+    return contextTx.transaction(async (tx) => {
+      const [row] = await tx.select({
+        id: workspaceObligations.id,
+        status: workspaceObligations.status,
+        assigneeSubject: workspaceObligations.assigneeSubject,
+      }).from(workspaceObligations).where(and(
+        eq(workspaceObligations.organizationId, organizationId),
+        eq(workspaceObligations.modelId, modelId),
+        eq(workspaceObligations.modelVersionId, modelVersionId),
+        eq(workspaceObligations.obligationKey, obligationKey),
+      )).limit(1).for("update");
+      if (!row) throw new WorkspaceAccessError(404, "obligation_not_found");
+      const canEdit = membership.role === "owner" || membership.role === "editor";
+      if (membership.role === "reviewer" && input.status !== "approved") throw new WorkspaceAccessError(403, "obligation_transition_role_required");
+      if (row.status === "approved" && membership.role !== "owner") throw new WorkspaceAccessError(403, "obligation_reopen_owner_required");
+      const requestedStatus = input.status ?? row.status;
+      if (input.status && input.status !== row.status) resolveObligationTransition({ role: membership.role, fromStatus: row.status, toStatus: input.status });
+      if (("assigneeSubject" in input || input.claimIds) && !canEdit) throw new WorkspaceAccessError(403, "insufficient_role");
+
+      let document: { id: string; status: string } | null = null;
+      if (input.documentId || input.claimIds) {
+        document = await findAnnexXIDocument(tx, organizationId, modelId, modelVersionId, input.documentId);
+        if (!document) throw new WorkspaceAccessError(404, "document_not_found");
+      }
+      const previousClaimIds = document ? (await tx.select({ claimId: obligationClaimLinks.claimId }).from(obligationClaimLinks).where(and(
+        eq(obligationClaimLinks.organizationId, organizationId),
+        eq(obligationClaimLinks.modelId, modelId),
+        eq(obligationClaimLinks.modelVersionId, modelVersionId),
+        eq(obligationClaimLinks.obligationId, row.id),
+        eq(obligationClaimLinks.documentId, document.id),
+      ))).map((item) => item.claimId).sort() : [];
+      let claimIds: string[] | undefined;
+      if (input.claimIds) {
+        if (document!.status !== "draft" && document!.status !== "changes_requested") throw new WorkspaceAccessError(409, "document_locked_for_review");
+        const validClaims = await tx.select({ claimId: documentClaims.claimId }).from(documentClaims).where(and(
+          eq(documentClaims.organizationId, organizationId), eq(documentClaims.modelId, modelId),
+          eq(documentClaims.modelVersionId, modelVersionId), eq(documentClaims.documentId, document!.id),
+          inArray(documentClaims.claimId, input.claimIds.length ? input.claimIds : ["__none__"]),
+        ));
+        if (validClaims.length !== input.claimIds.length) throw new WorkspaceAccessError(400, "claim_not_found_in_document");
+        claimIds = [...input.claimIds].sort();
+        await tx.delete(obligationClaimLinks).where(and(
+          eq(obligationClaimLinks.organizationId, organizationId),
+          eq(obligationClaimLinks.modelId, modelId),
+          eq(obligationClaimLinks.modelVersionId, modelVersionId),
+          eq(obligationClaimLinks.obligationId, row.id),
+          eq(obligationClaimLinks.documentId, document!.id),
+        ));
+        if (claimIds.length) await tx.insert(obligationClaimLinks).values(claimIds.map((claimId) => ({
+          organizationId, modelId, modelVersionId, obligationId: row.id,
+          documentId: document!.id, claimId, linkedBySubject: userSubject,
+        })));
+      }
+      const assigneeSubject = "assigneeSubject" in input ? (input.assigneeSubject || null) : row.assigneeSubject;
+      if (assigneeSubject) {
+        const [assignee] = await tx.select({ userSubject: organizationMemberships.userSubject }).from(organizationMemberships).where(and(
+          eq(organizationMemberships.organizationId, organizationId),
+          eq(organizationMemberships.userSubject, assigneeSubject),
+        )).limit(1);
+        if (!assignee) throw new WorkspaceAccessError(400, "assignee_not_in_workspace");
+      }
+      if (input.status === "ready_for_review" || input.status === "approved") {
+        const coverage = await getObligationCoverage(tx, organizationId, modelId, modelVersionId, row.id, document?.id ?? input.documentId);
+        const blockers = summarizeObligationBlockers(coverage.claimIds, coverage.evidence);
+        if (blockers.length) throw new WorkspaceAccessError(409, `obligation_evidence_blockers:${blockers.join(",")}`);
+      }
+      const before = { status: row.status, assigneeSubject: row.assigneeSubject, claimIds: input.claimIds ? previousClaimIds : undefined };
+      const after = { status: requestedStatus, assigneeSubject, claimIds: input.claimIds ? claimIds : undefined };
+      const changed = row.status !== requestedStatus || row.assigneeSubject !== assigneeSubject || (claimIds && JSON.stringify(previousClaimIds) !== JSON.stringify(claimIds));
+      if (!changed) return { id: row.id, key: obligationKey, status: row.status, assigneeSubject: row.assigneeSubject, changed: false };
+      const [updated] = await tx.update(workspaceObligations).set({
+        status: requestedStatus,
+        assigneeSubject,
+        updatedBySubject: userSubject,
+        updatedAt: new Date(),
+      }).where(eq(workspaceObligations.id, row.id)).returning({ id: workspaceObligations.id, status: workspaceObligations.status, assigneeSubject: workspaceObligations.assigneeSubject, updatedAt: workspaceObligations.updatedAt });
+      if (!updated) throw new Error("Annex XI obligation update returned no row");
+      await tx.insert(auditEvents).values({
+        organizationId,
+        actorSubject: userSubject,
+        action: "annex_xi_obligation_updated",
+        entityType: "annex_xi_obligation",
+        entityId: row.id,
+        comment: JSON.stringify({ before, after }),
+      });
+      return { ...updated, key: obligationKey, changed: true };
+    });
   });
 }
 
