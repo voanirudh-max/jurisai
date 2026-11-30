@@ -84,6 +84,20 @@ describe("local development authenticated workspace API", { skip: !testDatabaseU
       const approved = await request("reviewer", `${base}/documents/${documentId}/transitions`, { method: "POST", payload: { action: "approve", comment: "Local PostgreSQL integration review passed." } });
       assert.equal(approved.statusCode, 200, approved.payload);
       assert.equal(approved.json<{ status: string }>().status, "approved");
+
+      const releaseArtifacts = await request("owner", `${base}/release-artifacts`);
+      assert.equal(releaseArtifacts.statusCode, 200, releaseArtifacts.payload);
+      const release = releaseArtifacts.json<{ current: { obligations: Array<{ key: string; status: string }>; documents: Array<{ evidence: Array<{ evidenceId: string; files: Array<Record<string, unknown>> }>; audit: Array<{ action: string; comment: string | null }> }> }; previous: unknown }>();
+      assert.ok(release.current.obligations.some((item) => item.key === "evaluation_testing" && item.status === "in_progress"));
+      assert.equal(release.previous, null);
+      assert.ok(release.current.documents[0]?.audit.some((event) => event.action === "approve" && event.comment === "Local PostgreSQL integration review passed."));
+      const linkedFile = release.current.documents[0]?.evidence.find((item) => item.evidenceId === fixture.evidenceId)?.files[0];
+      assert.equal(linkedFile?.fileName, "local-proof.pdf");
+      assert.equal(typeof linkedFile?.sha256, "string");
+      assert.equal(typeof linkedFile?.uploadedBySubject, "string");
+      assert.equal("storageKey" in (linkedFile ?? {}), false);
+      const crossTenantArtifacts = await request("owner", `/v1/workspaces/${randomUUID()}/models/${fixture.modelId}/versions/${fixture.modelVersionId}/release-artifacts`);
+      assert.equal(crossTenantArtifacts.statusCode, 404);
     } finally {
       await app.close();
       await pool.end();

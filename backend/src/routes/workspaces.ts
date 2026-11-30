@@ -477,6 +477,50 @@ export async function registerWorkspaceRoutes(
     },
   );
 
+  app.get(
+    "/v1/workspaces/:organizationId/models/:modelId/versions/:modelVersionId/release-artifacts",
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const params = versionParams.safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ error: "invalid_request" });
+      const { organizationId, modelId, modelVersionId } = params.data;
+      const subject = request.principal!.subject;
+      try {
+        // listModelVersions first authorizes the model and verifies this version
+        // belongs to the requested tenant/model before any snapshot is assembled.
+        const versions = await listModelVersions(subject, organizationId, modelId);
+        const currentIndex = versions.findIndex((version) => version.id === modelVersionId);
+        if (currentIndex < 0) return reply.code(404).send({ error: "model_version_not_found" });
+
+        const loadSnapshot = async (version: (typeof versions)[number]) => {
+          const documents = await listDocuments(subject, organizationId, modelId, version.id, "annex_xi");
+          const [availableEvidence, obligations] = await Promise.all([
+            listModelVersionEvidence(subject, organizationId, modelId, version.id),
+            listAnnexXIObligations(subject, organizationId, modelId, version.id, documents[0]?.id),
+          ]);
+          const documentsWithReviewData = await Promise.all(documents.map(async (document) => {
+            const [audit, evidence, claims] = await Promise.all([
+              listDocumentAuditEvents(subject, organizationId, modelId, version.id, document.id),
+              listDocumentClaimEvidence(subject, organizationId, modelId, version.id, document.id),
+              listDocumentClaims(subject, organizationId, modelId, version.id, document.id),
+            ]);
+            return { ...document, audit, evidence, claims, availableEvidence };
+          }));
+          return { ...version, documents: documentsWithReviewData, obligations };
+        };
+
+        const [current, previous] = await Promise.all([
+          loadSnapshot(versions[currentIndex]!),
+          versions[currentIndex + 1] ? loadSnapshot(versions[currentIndex + 1]!) : Promise.resolve(null),
+        ]);
+        return { current, previous };
+      } catch (error) {
+        if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message });
+        throw error;
+      }
+    },
+  );
+
   app.post(
     "/v1/workspaces/:organizationId/models/:modelId/versions/:modelVersionId/documents/:documentId/claims",
     { preHandler: authenticate },

@@ -50,24 +50,15 @@ export default async function WorkspacePage({ searchParams }) {
         );
         const versionsWithDocuments = await Promise.all(versions.map(async (version) => {
           try {
-            const [documents, availableEvidence, obligations] = await Promise.all([
-              backendRequest(`/v1/workspaces/${workspace.id}/models/${model.id}/versions/${version.id}/documents?documentType=annex_xi`),
-              backendRequest(`/v1/workspaces/${workspace.id}/models/${model.id}/versions/${version.id}/evidence`).catch(() => []),
-              backendRequest(`/v1/workspaces/${workspace.id}/models/${model.id}/versions/${version.id}/annex-xi-obligations`).catch(() => null),
-            ]);
-            const documentsWithAudit = await Promise.all(documents.map(async (document) => {
-              try {
-                const [audit, evidence, claims] = await Promise.all([
-                  backendRequest(`/v1/workspaces/${workspace.id}/models/${model.id}/versions/${version.id}/documents/${document.id}/audit`),
-                  backendRequest(`/v1/workspaces/${workspace.id}/models/${model.id}/versions/${version.id}/documents/${document.id}/evidence`),
-                  backendRequest(`/v1/workspaces/${workspace.id}/models/${model.id}/versions/${version.id}/documents/${document.id}/claims`),
-                ]);
-                return { ...document, audit, evidence, claims, availableEvidence };
-              } catch {
-                return { ...document, audit: null, evidence: [], claims: [], availableEvidence };
-              }
-            }));
-            return { ...version, documents: documentsWithAudit, obligations, obligationsUnavailable: !obligations, documentsUnavailable: false };
+            const releaseArtifacts = await backendRequest(
+              `/v1/workspaces/${workspace.id}/models/${model.id}/versions/${version.id}/release-artifacts`,
+            );
+            return {
+              ...releaseArtifacts.current,
+              releaseArtifacts,
+              obligationsUnavailable: false,
+              documentsUnavailable: false,
+            };
           } catch {
             return { ...version, documents: [], obligations: null, obligationsUnavailable: true, documentsUnavailable: true };
           }
@@ -174,7 +165,14 @@ export default async function WorkspacePage({ searchParams }) {
                                           const linkEvidenceAction = linkClaimEvidenceAction.bind(null, workspace.id, model.id, version.id, document.id);
                                           const evidenceSummary = summarizeEvidenceCoverage(document.content, document.claims ?? [], document.evidence ?? []);
                                           const latestChangeRequest = document.audit?.find((event) => event.action === "request_changes" && event.comment);
-                                          const reviewPackageData = buildReviewPackageData({ workspaceName: workspace.name, model, version, document });
+                                          const reviewPackageData = buildReviewPackageData({
+                                            workspaceName: workspace.name,
+                                            model,
+                                            version,
+                                            document,
+                                            obligations: version.obligations ?? [],
+                                            previousRelease: version.releaseArtifacts?.previous,
+                                          });
                                           const preview = typeof document.content?.markdown === "string"
                                             ? `${document.content.markdown.slice(0, 320)}${document.content.markdown.length > 320 ? "…" : ""}`
                                             : "Draft content is unavailable.";

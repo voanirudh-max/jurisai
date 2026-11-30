@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildReleaseDiff } from "../app/workspace/review-package-data.js";
+import { buildReviewPackageData } from "../app/workspace/review-package-data.js";
+
+const previous = {
+  versionLabel: "2.0",
+  obligations: [{ key: "architecture_design", title: "Architecture", section: "Annex XI 1.2(b)", status: "in_progress", assigneeSubject: "editor-a", blockers: ["evidence_missing"], claims: [{ claimId: "arch-claim" }] }],
+  documents: [{ versionNumber: 1, status: "approved", content: { markdown: "Architecture claim." }, claims: [{ claimId: "arch-claim", claimText: "Architecture claim.", section: "Architecture" }], evidence: [], availableEvidence: [], audit: [{ action: "approve", comment: "Prior rationale", occurredAt: "2026-11-01T00:00:00.000Z" }] }],
+};
+const current = {
+  versionLabel: "2.1",
+  obligations: [{ key: "architecture_design", title: "Architecture", section: "Annex XI 1.2(b)", status: "ready_for_review", assigneeSubject: "reviewer-a", claimCount: 1, evidenceCount: 1, evidenceFileCount: 1, blockers: [], claims: [{ claimId: "arch-claim" }] }],
+  documents: [{ versionNumber: 2, status: "approved", content: { markdown: "Architecture claim." }, claims: [{ claimId: "arch-claim", claimText: "Architecture claim.", section: "Architecture" }], evidence: [{ claimId: "arch-claim", evidenceId: "evidence-1", sourceName: "Architecture note", sourceLocation: "Section 2", reviewStatus: "reviewed", files: [{ id: "file-1", fileName: "architecture.pdf", mimeType: "application/pdf", byteSize: 24, sha256: "a".repeat(64), uploadedBySubject: "editor-a", uploadedAt: "2026-11-29T10:00:00.000Z", storageKey: "must-never-export" }] }], availableEvidence: [], audit: [{ action: "approve", comment: "Updated rationale after checksum review", occurredAt: "2026-11-30T00:00:00.000Z" }] }],
+};
+
+test("release review package includes obligation readiness and a safe evidence file manifest", () => {
+  const document = current.documents[0];
+  const data = buildReviewPackageData({
+    workspaceName: "Synthetic Org",
+    model: { name: "Northstar", providerName: "Example" },
+    version: { versionLabel: current.versionLabel, releaseDate: "2026-11-30" },
+    document,
+    obligations: current.obligations,
+    previousRelease: previous,
+  });
+
+  assert.deepEqual(data.obligationReadiness.statusCounts, { missing: 0, in_progress: 0, ready_for_review: 1, approved: 0 });
+  assert.equal(data.obligationReadiness.sections[0].section, "Annex XI 1.2(b)");
+  assert.equal(data.obligationReadiness.items[0].assignee, "reviewer-a");
+  assert.deepEqual(data.obligationReadiness.openBlockers, []);
+  assert.equal(data.evidenceFileManifest.length, 1);
+  assert.deepEqual(data.evidenceFileManifest[0], {
+    fileId: "file-1", evidenceId: "evidence-1", sourceName: "Architecture note", fileName: "architecture.pdf", mimeType: "application/pdf", byteSize: 24, sha256: "a".repeat(64), uploadedBy: "editor-a", uploadedAt: "2026-11-29T10:00:00.000Z", linkedClaimIds: ["arch-claim"], linkedObligationKeys: ["architecture_design"],
+  });
+  assert.equal(JSON.stringify(data).includes("must-never-export"), false);
+  assert.equal(JSON.stringify(data).includes("storageKey"), false);
+});
+
+test("release diff identifies obligation, file, and approval rationale changes", () => {
+  const diff = buildReleaseDiff(previous, current);
+  assert.deepEqual(diff.obligationStatusChanges, [{ key: "architecture_design", from: "in_progress", to: "ready_for_review" }]);
+  assert.equal(diff.evidenceFilesAdded.length, 1);
+  assert.equal(diff.evidenceFilesAdded[0].fileName, "architecture.pdf");
+  assert.equal(diff.evidenceFilesRemoved.length, 0);
+  assert.equal(diff.approvalRationale.previous, "Prior rationale");
+  assert.equal(diff.approvalRationale.current, "Updated rationale after checksum review");
+  assert.equal(diff.approvalRationale.changed, true);
+});

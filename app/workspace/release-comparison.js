@@ -1,4 +1,5 @@
 import { readEvidenceMap, summarizeEvidenceCoverage } from "./evidence-coverage";
+import { buildReleaseDiff, summarizeObligationReadiness } from "./review-package-data";
 
 function normalizeClaimText(value) {
   return typeof value === "string"
@@ -62,7 +63,8 @@ function ClaimChanges({ title, claims, evidenceLinks, emptyText, tone }) {
 
 export function ReleaseComparison({ versions }) {
   if (!Array.isArray(versions) || versions.length < 2) return null;
-  const [currentVersion, previousVersion] = versions;
+  const [currentVersion, listedPreviousVersion] = versions;
+  const previousVersion = currentVersion.releaseArtifacts?.previous ?? listedPreviousVersion;
   if (currentVersion.documentsUnavailable || previousVersion.documentsUnavailable) {
     return (
       <section className="mt-4 rounded-md border border-hairline bg-bg p-3" aria-label="Release comparison">
@@ -86,6 +88,9 @@ export function ReleaseComparison({ versions }) {
   const { previousClaims, currentClaims, added, removed } = compareClaims(previousDocument, currentDocument);
   const previousCoverage = summarizeEvidenceCoverage(previousDocument.content, previousDocument.claims ?? [], previousDocument.evidence ?? []);
   const currentCoverage = summarizeEvidenceCoverage(currentDocument.content, currentDocument.claims ?? [], currentDocument.evidence ?? []);
+  const releaseDiff = buildReleaseDiff(previousVersion, currentVersion);
+  const previousReadiness = summarizeObligationReadiness(previousVersion.obligations ?? []);
+  const currentReadiness = summarizeObligationReadiness(currentVersion.obligations ?? []);
 
   return (
     <details className="mt-4 rounded-md border border-hairline bg-bg p-3" aria-label="Release comparison">
@@ -96,12 +101,33 @@ export function ReleaseComparison({ versions }) {
         <div className="rounded border border-hairline bg-surface p-3">
           <p className="text-xs font-semibold text-ink">{previousVersion.versionLabel} · draft v{previousDocument.versionNumber}</p>
           <p className="mt-1 text-xs leading-5 text-muted">{previousClaims.length} candidate claims · {previousCoverage.reviewed} with reviewed evidence · {previousCoverage.needsEvidence + previousCoverage.notReviewed + previousCoverage.conflicting} with open evidence review</p>
+          <p className="mt-1 text-xs leading-5 text-muted">Obligations: {previousReadiness.statusCounts.approved} approved · {previousReadiness.openBlockers.length} open blockers</p>
         </div>
         <div className="rounded border border-hairline bg-surface p-3">
           <p className="text-xs font-semibold text-ink">{currentVersion.versionLabel} · draft v{currentDocument.versionNumber}</p>
           <p className="mt-1 text-xs leading-5 text-muted">{currentClaims.length} candidate claims · {currentCoverage.reviewed} with reviewed evidence · {currentCoverage.needsEvidence + currentCoverage.notReviewed + currentCoverage.conflicting} with open evidence review</p>
+          <p className="mt-1 text-xs leading-5 text-muted">Obligations: {currentReadiness.statusCounts.approved} approved · {currentReadiness.openBlockers.length} open blockers</p>
         </div>
       </div>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <section>
+          <h4 className="text-xs font-semibold text-ink">Obligation status changes ({releaseDiff?.obligationStatusChanges.length ?? 0})</h4>
+          {releaseDiff?.obligationStatusChanges.length ? <ul className="mt-2 space-y-1 text-xs text-muted">
+            {releaseDiff.obligationStatusChanges.map((change) => <li key={change.key}><span className="font-medium text-ink">{change.key}</span>: {change.from ?? "not present"} → {change.to ?? "not present"}</li>)}
+          </ul> : <p className="mt-2 text-xs text-muted">No obligation status changes.</p>}
+        </section>
+        <section>
+          <h4 className="text-xs font-semibold text-ink">Evidence file changes ({(releaseDiff?.evidenceFilesAdded.length ?? 0) + (releaseDiff?.evidenceFilesRemoved.length ?? 0)})</h4>
+          {[...(releaseDiff?.evidenceFilesAdded ?? []).map((file) => ({ ...file, change: "Added" })), ...(releaseDiff?.evidenceFilesRemoved ?? []).map((file) => ({ ...file, change: "Removed" }))].length ? (
+            <ul className="mt-2 space-y-1 text-xs text-muted">
+              {[...(releaseDiff?.evidenceFilesAdded ?? []).map((file) => ({ ...file, change: "Added" })), ...(releaseDiff?.evidenceFilesRemoved ?? []).map((file) => ({ ...file, change: "Removed" }))].map((file) => <li key={`${file.change}-${file.fileId}`}>{file.change}: {file.fileName} · SHA-256 {file.sha256.slice(0, 12)}…</li>)}
+            </ul>
+          ) : <p className="mt-2 text-xs text-muted">No evidence file attachment changes.</p>}
+        </section>
+      </div>
+      <p className="mt-3 rounded border border-hairline bg-surface p-2 text-xs leading-5 text-muted">
+        Approval rationale: {releaseDiff?.approvalRationale.previous ?? "No prior approval rationale"} → {releaseDiff?.approvalRationale.current ?? "No current approval rationale"}{releaseDiff?.approvalRationale.changed ? " · changed" : " · unchanged"}
+      </p>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
         <ClaimChanges title="Added in latest draft" claims={added} evidenceLinks={currentDocument.evidence ?? []} emptyText="No unmatched statements were added." tone="text-accent" />
         <ClaimChanges title="No exact text match in latest draft" claims={removed} evidenceLinks={null} emptyText="All prior statements also appear in the latest draft." tone="text-ink" />

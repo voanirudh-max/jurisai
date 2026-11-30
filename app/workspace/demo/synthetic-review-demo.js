@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { ReviewPackageDownload } from "../review-package-download";
+import { buildReviewPackageData } from "../review-package-data";
 
 const INITIAL_CLAIMS = [
   {
@@ -177,7 +179,7 @@ export default function SyntheticReviewDemo() {
     const sha256 = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     setEvidence((current) => current.map((item) => item.id === evidenceId ? {
       ...item,
-      files: [...(item.files ?? []), { id: crypto.randomUUID(), name: file.name, mimeType: file.type || "application/octet-stream", byteSize: file.size, sha256, file }],
+      files: [...(item.files ?? []), { id: crypto.randomUUID(), name: file.name, mimeType: file.type || "application/octet-stream", byteSize: file.size, sha256, uploadedBySubject: "demo-owner", uploadedAt: new Date().toISOString(), file }],
     } : item));
   }
 
@@ -258,6 +260,50 @@ export default function SyntheticReviewDemo() {
     (obligationSectionFilter === "all" || obligation.section === obligationSectionFilter),
   );
 
+  const demoDocument = {
+    versionNumber: 1,
+    status: documentStatus,
+    createdAt: new Date(0).toISOString(),
+    content: {
+      markdown: claims.map((claim) => `## ${claim.section}\n\n${claim.text}`).join("\n\n"),
+      evidenceMap: { claims: claims.map((claim) => ({ id: claim.id, text: claim.text, section: claim.section, origin: "draft_candidate", evidence: [] })) },
+    },
+    claims: claims.map((claim) => ({ id: claim.id, claimId: claim.id, claimText: claim.text, text: claim.text, section: claim.section, origin: "draft_candidate", evidence: [] })),
+    evidence: evidence.flatMap((item) => item.claimId ? [{
+      claimId: item.claimId,
+      evidenceId: item.id,
+      sourceName: item.name,
+      sourceLocation: item.location,
+      sourceType: "synthetic_demo",
+      reviewStatus: item.reviewStatus,
+      files: (item.files ?? []).map((file) => ({ id: file.id, fileName: file.name, mimeType: file.mimeType, byteSize: file.byteSize, sha256: file.sha256, uploadedBySubject: file.uploadedBySubject, uploadedAt: file.uploadedAt })),
+    }] : []),
+    availableEvidence: evidence.map((item) => ({
+      id: item.id, sourceName: item.name, sourceLocation: item.location, sourceType: "synthetic_demo", reviewStatus: item.reviewStatus,
+      files: (item.files ?? []).map((file) => ({ id: file.id, fileName: file.name, mimeType: file.mimeType, byteSize: file.byteSize, sha256: file.sha256, uploadedBySubject: file.uploadedBySubject, uploadedAt: file.uploadedAt })),
+    })),
+    audit: audit.map((event) => ({ action: event.action.toLowerCase().includes("approv") ? "approve" : event.action, comment: event.comment, occurredAt: new Date().toISOString() })),
+    generationMetadata: {},
+  };
+  const demoObligations = obligations.map((item) => {
+    const linkedClaims = claims.filter((claim) => item.claimIds.includes(claim.id));
+    const blockers = obligationBlockers(item, claims, evidence);
+    return { key: item.key, title: item.title, section: item.section, status: item.status, assignee: item.assignee, claimCount: linkedClaims.length, evidenceCount: linkedClaims.reduce((count, claim) => count + evidence.filter((source) => claim.evidenceIds.includes(source.id)).length, 0), evidenceFileCount: linkedClaims.reduce((count, claim) => count + evidence.filter((source) => claim.evidenceIds.includes(source.id)).reduce((total, source) => total + (source.files?.length ?? 0), 0), 0), blockers, claims: linkedClaims.map((claim) => ({ claimId: claim.id })) };
+  });
+  const previousDemoRelease = {
+    versionLabel: "2.0",
+    obligations: INITIAL_OBLIGATIONS.map((item) => ({ ...item, status: item.key === "architecture_design" ? "in_progress" : item.status, claims: item.claimIds.map((claimId) => ({ claimId })) })),
+    documents: [{ ...demoDocument, status: "approved", audit: [{ action: "approve", comment: "Prior synthetic release rationale: architecture evidence reviewed.", occurredAt: new Date(0).toISOString() }], evidence: [], availableEvidence: [] }],
+  };
+  const demoPackageData = buildReviewPackageData({
+    workspaceName: "Northstar Model Team (synthetic)",
+    model: { name: "Northstar Language Model", providerName: "Example Provider" },
+    version: { versionLabel: "2.1", releaseDate: "2026-11-30" },
+    document: demoDocument,
+    obligations: demoObligations,
+    previousRelease: previousDemoRelease,
+  });
+
   return (
     <main className="min-h-screen bg-bg px-4 py-6 text-ink sm:px-8 sm:py-10">
       <div className="mx-auto max-w-6xl">
@@ -324,6 +370,8 @@ export default function SyntheticReviewDemo() {
                   </div>
                 ))}
               </div>
+
+              <ReviewPackageDownload packageData={demoPackageData} />
 
               <ol className="mt-4 space-y-3">
                 {claims.map((claim, index) => {

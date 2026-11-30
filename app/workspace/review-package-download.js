@@ -26,7 +26,7 @@ function quoteText(value) {
 }
 
 function createReviewMarkdown(packageData, exportedAt) {
-  const { workspace, model, document: savedDocument, evidenceSummary, claims, unlinkedVersionEvidence, reviewHistory, exportNotice } = packageData;
+  const { workspace, model, document: savedDocument, evidenceSummary, obligationReadiness, evidenceFileManifest, releaseDiff, claims, unlinkedVersionEvidence, reviewHistory, exportNotice } = packageData;
   const lines = [
     "# Annex XI Review Package",
     "",
@@ -50,9 +50,38 @@ function createReviewMarkdown(packageData, exportedAt) {
     `- Claims with evidence awaiting review: ${evidenceSummary.notReviewed}`,
     `- Claims with conflicting evidence: ${evidenceSummary.conflicting}`,
     "",
-    "## Claim register",
+    "## Annex XI obligation readiness",
+    "",
+    ...Object.entries(obligationReadiness.statusCounts).map(([status, count]) => `- ${status.replaceAll("_", " ")}: ${count}`),
+    `- Open blockers: ${obligationReadiness.openBlockers.length}`,
     "",
   ];
+
+  for (const item of obligationReadiness.items) {
+    lines.push(`- ${item.key} · ${item.section} · ${item.status.replaceAll("_", " ")} · assignee: ${item.assignee ?? "Unassigned"}${item.blockers.length ? ` · blockers: ${item.blockers.join(", ")}` : ""}`);
+  }
+
+  lines.push("", "## Attached evidence file manifest", "");
+  if (evidenceFileManifest.length) {
+    for (const file of evidenceFileManifest) {
+      lines.push(`- ${file.fileName} · ${file.mimeType} · ${file.byteSize} bytes · SHA-256 ${file.sha256} · uploaded by ${file.uploadedBy ?? "Unknown"} at ${file.uploadedAt ?? "Unknown"} · claims: ${file.linkedClaimIds.join(", ") || "none"} · obligations: ${file.linkedObligationKeys.join(", ") || "none"}`);
+    }
+  } else lines.push("No attached evidence files were present in this snapshot.");
+
+  lines.push("", "## Release-to-release changes", "");
+  if (releaseDiff) {
+    lines.push(`Compared ${releaseDiff.fromVersion} → ${releaseDiff.toVersion}.`, `- Obligation status changes: ${releaseDiff.obligationStatusChanges.length}`, `- Evidence files added: ${releaseDiff.evidenceFilesAdded.length}`, `- Evidence files removed: ${releaseDiff.evidenceFilesRemoved.length}`, `- Approval rationale changed: ${releaseDiff.approvalRationale.changed ? "yes" : "no"}`);
+    for (const change of releaseDiff.obligationStatusChanges) lines.push(`- ${change.key}: ${change.from ?? "not present"} → ${change.to ?? "not present"}`);
+    for (const file of releaseDiff.evidenceFilesAdded) lines.push(`- File added: ${file.fileName} · SHA-256 ${file.sha256}`);
+    for (const file of releaseDiff.evidenceFilesRemoved) lines.push(`- File removed: ${file.fileName} · SHA-256 ${file.sha256}`);
+    lines.push(`- Prior approval rationale: ${releaseDiff.approvalRationale.previous ?? "None"}`, `- Current approval rationale: ${releaseDiff.approvalRationale.current ?? "None"}`);
+  } else lines.push("No earlier release is available for comparison.");
+
+  lines.push(
+    "",
+    "## Claim register",
+    "",
+  );
 
   if (!claims.length) lines.push("No claim records are attached to this draft.", "");
   for (const claim of claims) {
