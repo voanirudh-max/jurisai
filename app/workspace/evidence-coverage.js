@@ -202,7 +202,7 @@ function EvidenceFileList({ item, uploadFileAction, deleteFileAction, organizati
         </div>
       ))}
       {uploadFileAction && <form action={uploadFileAction.bind(null, evidenceId)} className="flex flex-wrap items-center gap-2">
-        <input type="file" name="file" required accept=".pdf,.txt,.csv,.png,.jpg,.jpeg,.docx" className="max-w-full text-[11px] text-muted" />
+        <input type="file" name="file" required accept=".pdf,.txt,.md,.json,.csv,.png,.jpg,.jpeg,.docx" className="max-w-full text-[11px] text-muted" />
         <button className="rounded border border-hairline px-2 py-1 text-[11px] text-ink">Attach file</button>
         <span className="text-[10px] text-dim">Max 10 MB. Private local storage.</span>
       </form>}

@@ -31,8 +31,12 @@ import {
   listDeletedEvidenceFiles,
   updateOrganizationRetention,
   purgeEvidenceFile,
+  listEvidenceDrafting,
+  reviewExtractedFact,
+  generateEvidenceDraftSections,
 } from "../modules/models/service.js";
 import { ANNEX_XI_OBLIGATIONS, type AnnexXIObligationKey } from "../modules/models/annex-xi-obligations.js";
+import { compareDraftProvenance } from "../modules/models/evidence-ingestion.js";
 import {
   createWorkspaceForUser,
   listWorkspacesForUser,
@@ -75,6 +79,8 @@ const versionParams = z.object({
 const documentParams = versionParams.extend({ documentId: z.string().uuid() });
 const evidenceParams = versionParams.extend({ evidenceId: z.string().uuid() });
 const evidenceFileParams = evidenceParams.extend({ fileId: z.string().uuid() });
+const extractedFactParams = versionParams.extend({ factId: z.string().uuid() });
+const extractedFactReviewBody = z.object({ reviewStatus: z.enum(["accepted", "rejected"]) }).strict();
 const obligationParams = versionParams.extend({ obligationKey: z.enum(ANNEX_XI_OBLIGATIONS.map((item) => item.key) as [string, ...string[]]) });
 const obligationQuery = z.object({ documentId: z.string().uuid().optional() });
 const obligationUpdateBody = z.object({
@@ -168,6 +174,26 @@ export async function registerWorkspaceRoutes(
     const params = purgeEvidenceParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: "invalid_request" });
     try { return await purgeEvidenceFile(request.principal!.subject, params.data.organizationId, params.data.fileId); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+
+  app.get("/v1/workspaces/:organizationId/models/:modelId/versions/:modelVersionId/evidence-drafting", { preHandler: authenticate }, async (request, reply) => {
+    const params = versionParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return await listEvidenceDrafting(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+  app.post("/v1/workspaces/:organizationId/models/:modelId/versions/:modelVersionId/evidence-facts/:factId/review", { preHandler: authenticate }, async (request, reply) => {
+    const params = extractedFactParams.safeParse(request.params);
+    const body = extractedFactReviewBody.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return await reviewExtractedFact(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, params.data.factId, body.data.reviewStatus); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+  app.post("/v1/workspaces/:organizationId/models/:modelId/versions/:modelVersionId/evidence-drafting/generate", { preHandler: authenticate }, async (request, reply) => {
+    const params = versionParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return await generateEvidenceDraftSections(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId); }
     catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
   });
 
@@ -526,9 +552,10 @@ export async function registerWorkspaceRoutes(
 
         const loadSnapshot = async (version: (typeof versions)[number]) => {
           const documents = await listDocuments(subject, organizationId, modelId, version.id, "annex_xi");
-          const [availableEvidence, obligations] = await Promise.all([
+          const [availableEvidence, obligations, evidenceDrafting] = await Promise.all([
             listModelVersionEvidence(subject, organizationId, modelId, version.id),
             listAnnexXIObligations(subject, organizationId, modelId, version.id, documents[0]?.id),
+            listEvidenceDrafting(subject, organizationId, modelId, version.id),
           ]);
           const documentsWithReviewData = await Promise.all(documents.map(async (document) => {
             const [audit, evidence, claims] = await Promise.all([
@@ -538,14 +565,17 @@ export async function registerWorkspaceRoutes(
             ]);
             return { ...document, audit, evidence, claims, availableEvidence };
           }));
-          return { ...version, documents: documentsWithReviewData, obligations };
+          return { ...version, documents: documentsWithReviewData, obligations, evidenceDrafting };
         };
 
         const [current, previous] = await Promise.all([
           loadSnapshot(versions[currentIndex]!),
           versions[currentIndex + 1] ? loadSnapshot(versions[currentIndex + 1]!) : Promise.resolve(null),
         ]);
-        return { current, previous };
+        return {
+          current: { ...current, evidenceDraftingDiff: compareDraftProvenance(previous?.evidenceDrafting.sections ?? [], current.evidenceDrafting.sections ?? []) },
+          previous,
+        };
       } catch (error) {
         if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message });
         throw error;

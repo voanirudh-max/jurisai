@@ -16,6 +16,8 @@ import {
   updateAnnexXIObligationAction,
   uploadEvidenceFileAction,
   deleteEvidenceFileAction,
+  reviewExtractedFactAction,
+  generateEvidenceDraftSectionsAction,
 } from "./actions";
 import { InvitationForm } from "./invitation-form";
 import { EvidenceCoverage, summarizeEvidenceCoverage } from "./evidence-coverage";
@@ -23,6 +25,7 @@ import { ReleaseComparison } from "./release-comparison";
 import { ReviewPackageDownload } from "./review-package-download";
 import { buildReviewPackageData } from "./review-package-data";
 import { AnnexXIWorkboard } from "./annex-xi-workboard";
+import { EvidenceDrafting } from "./evidence-drafting";
 
 export const dynamic = "force-dynamic";
 
@@ -150,6 +153,12 @@ export default async function WorkspacePage({ searchParams }) {
                                         updateAction={updateAnnexXIObligationAction.bind(null, workspace.id, model.id, version.id)}
                                       />
                                     )}
+                                    <EvidenceDrafting
+                                      evidenceDrafting={version.evidenceDrafting}
+                                      diff={version.evidenceDraftingDiff ?? []}
+                                      reviewAction={["owner", "reviewer"].includes(workspace.role) ? reviewExtractedFactAction.bind(null, workspace.id, model.id, version.id) : null}
+                                      generateAction={["owner", "editor"].includes(workspace.role) ? generateEvidenceDraftSectionsAction.bind(null, workspace.id, model.id, version.id) : null}
+                                    />
                                     {version.documentsUnavailable ? (
                                       <p className="mt-2">Drafts and review history are temporarily unavailable.</p>
                                     ) : version.documents.length ? (

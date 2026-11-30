@@ -165,6 +165,74 @@ export const evidenceFiles = pgTable(
   ],
 );
 
+export const evidenceExtractedFacts = pgTable("evidence_extracted_facts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  modelId: uuid("model_id").notNull(),
+  modelVersionId: uuid("model_version_id").notNull(),
+  evidenceId: uuid("evidence_id").notNull(),
+  fileId: uuid("file_id").notNull(),
+  passage: text("passage").notNull(),
+  sourceOffset: integer("source_offset").notNull(),
+  endOffset: integer("end_offset").notNull(),
+  lineNumber: integer("line_number"),
+  pageNumber: integer("page_number"),
+  sourceSection: varchar("source_section", { length: 240 }),
+  obligationKey: varchar("obligation_key", { length: 80 }),
+  confidencePermille: integer("confidence_permille").notNull(),
+  reviewStatus: varchar("review_status", { length: 16 }).notNull().default("pending"),
+  reviewedBySubject: varchar("reviewed_by_subject", { length: 255 }),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  unique("evidence_extracted_facts_scope_id_unique").on(table.organizationId, table.modelId, table.modelVersionId, table.id),
+  foreignKey({
+    columns: [table.organizationId, table.modelId, table.modelVersionId, table.evidenceId, table.fileId],
+    foreignColumns: [evidenceFiles.organizationId, evidenceFiles.modelId, evidenceFiles.modelVersionId, evidenceFiles.evidenceId, evidenceFiles.id],
+    name: "evidence_extracted_facts_file_fk",
+  }).onDelete("cascade"),
+]);
+
+export const evidenceDraftSections = pgTable("evidence_draft_sections", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  modelId: uuid("model_id").notNull(),
+  modelVersionId: uuid("model_version_id").notNull(),
+  obligationKey: varchar("obligation_key", { length: 80 }).notNull(),
+  content: text("content").notNull(),
+  generatedBySubject: varchar("generated_by_subject", { length: 255 }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  unique("evidence_draft_sections_scope_key_unique").on(table.organizationId, table.modelId, table.modelVersionId, table.obligationKey),
+  foreignKey({
+    columns: [table.organizationId, table.modelId, table.modelVersionId],
+    foreignColumns: [modelVersions.organizationId, modelVersions.modelId, modelVersions.id],
+    name: "evidence_draft_sections_version_fk",
+  }).onDelete("cascade"),
+]);
+
+export const evidenceDraftSectionSources = pgTable("evidence_draft_section_sources", {
+  organizationId: uuid("organization_id").notNull(),
+  modelId: uuid("model_id").notNull(),
+  modelVersionId: uuid("model_version_id").notNull(),
+  sectionId: uuid("section_id").notNull(),
+  factId: uuid("fact_id").notNull(),
+  addedBySubject: varchar("added_by_subject", { length: 255 }).notNull(),
+  addedAt: timestamp("added_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.sectionId, table.factId] }),
+  foreignKey({
+    columns: [table.organizationId, table.modelId, table.modelVersionId, table.sectionId],
+    foreignColumns: [evidenceDraftSections.organizationId, evidenceDraftSections.modelId, evidenceDraftSections.modelVersionId, evidenceDraftSections.id],
+    name: "evidence_draft_section_sources_section_fk",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.organizationId, table.modelId, table.modelVersionId, table.factId],
+    foreignColumns: [evidenceExtractedFacts.organizationId, evidenceExtractedFacts.modelId, evidenceExtractedFacts.modelVersionId, evidenceExtractedFacts.id],
+    name: "evidence_draft_section_sources_fact_fk",
+  }).onDelete("cascade"),
+]);
+
 export const organizationRetentionPolicies = pgTable(
   "organization_retention_policies",
   {

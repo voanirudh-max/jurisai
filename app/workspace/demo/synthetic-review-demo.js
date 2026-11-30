@@ -80,6 +80,12 @@ const INITIAL_AUDIT = [{
   comment: "Three extracted statements are marked as candidates and need independent checking.",
 }];
 
+const INITIAL_EXTRACTED_FACTS = [
+  { id: "fact-architecture", fileId: "model-card", fileName: "Example model card.md", sha256: "a".repeat(64), text: "Architecture: decoder-only transformer with 48 layers and hidden size 6,144.", lineNumber: 12, sourceOffset: 244, endOffset: 320, obligationKey: "architecture_design", confidence: 0.8, reviewStatus: "pending" },
+  { id: "fact-data", fileId: "data-register", fileName: "Example data-source register.csv", sha256: "b".repeat(64), text: "Training data includes licensed books, public-domain archives, and filtered web crawl.", lineNumber: 4, sourceOffset: 93, endOffset: 173, obligationKey: "training_validation_data", confidence: 0.95, reviewStatus: "pending" },
+  { id: "fact-compute", fileId: "training-log", fileName: "Example training run summary.txt", sha256: "c".repeat(64), text: "The final pre-training run used 2,400 H100 GPUs for 21 days.", lineNumber: 8, sourceOffset: 301, endOffset: 361, obligationKey: "compute_training", confidence: 0.8, reviewStatus: "pending" },
+];
+
 function evidenceStatusLabel(status) {
   if (status === "reviewed") return "Reviewed";
   if (status === "conflicting") return "Conflict found";
@@ -116,6 +122,8 @@ function obligationBlockers(obligation, claims, evidence) {
 export default function SyntheticReviewDemo() {
   const [claims, setClaims] = useState(INITIAL_CLAIMS);
   const [evidence, setEvidence] = useState(INITIAL_EVIDENCE);
+  const [extractedFacts, setExtractedFacts] = useState(INITIAL_EXTRACTED_FACTS);
+  const [draftSections, setDraftSections] = useState([]);
   const [obligations, setObligations] = useState(INITIAL_OBLIGATIONS);
   const [obligationStatusFilter, setObligationStatusFilter] = useState("all");
   const [obligationSectionFilter, setObligationSectionFilter] = useState("all");
@@ -241,6 +249,8 @@ export default function SyntheticReviewDemo() {
   function resetDemo() {
     setClaims(INITIAL_CLAIMS);
     setEvidence(INITIAL_EVIDENCE);
+    setExtractedFacts(INITIAL_EXTRACTED_FACTS);
+    setDraftSections([]);
     setObligations(INITIAL_OBLIGATIONS);
     setObligationStatusFilter("all");
     setObligationSectionFilter("all");
@@ -302,6 +312,14 @@ export default function SyntheticReviewDemo() {
     document: demoDocument,
     obligations: demoObligations,
     previousRelease: previousDemoRelease,
+  });
+  const previousDraftSections = [{ obligationKey: "architecture_design", content: "Architecture: decoder-only transformer with 32 layers and hidden size 4,096.", sourceFactIds: ["prior-architecture-source"] }];
+  const provenanceChanges = draftSections.flatMap((current) => {
+    const previous = previousDraftSections.find((section) => section.obligationKey === current.obligationKey);
+    const before = previous?.sourceFactIds ?? [];
+    return previous?.content !== current.content || before.join(",") !== current.sourceFactIds.join(",")
+      ? [{ obligationKey: current.obligationKey, contentChanged: previous?.content !== current.content, sourcesAdded: current.sourceFactIds.filter((id) => !before.includes(id)), sourcesRemoved: before.filter((id) => !current.sourceFactIds.includes(id)) }]
+      : [];
   });
 
   return (
@@ -371,6 +389,30 @@ export default function SyntheticReviewDemo() {
                 ))}
               </div>
 
+              <section className="mt-5 rounded-md border border-hairline bg-bg p-4" aria-label="Synthetic evidence ingestion and drafting">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div><h3 className="text-sm font-semibold">Extracted facts &amp; source-linked drafting</h3><p className="mt-1 text-[11px] text-muted">Synthetic text extraction · no AI or real file processing in this demo</p></div>
+                  <button type="button" onClick={() => {
+                    const grouped = new Map();
+                    for (const fact of extractedFacts.filter((item) => item.reviewStatus === "accepted")) {
+                      const list = grouped.get(fact.obligationKey) ?? [];
+                      list.push(fact);
+                      grouped.set(fact.obligationKey, list);
+                    }
+                    setDraftSections([...grouped].map(([obligationKey, facts]) => ({ obligationKey, content: facts.map((fact) => fact.text).join("\n\n"), sourceFactIds: facts.map((fact) => fact.id) })));
+                    record("Generated source-linked synthetic Annex XI sections");
+                  }} className="rounded-md bg-accent px-3 py-2 text-[11px] font-semibold text-white">Generate from accepted facts</button>
+                </div>
+                <ul className="mt-3 space-y-2">{extractedFacts.map((fact) => <li key={fact.id} className="rounded border border-hairline bg-surface p-3">
+                  <p className="text-xs leading-5 text-ink">{fact.text}</p>
+                  <p className="mt-1 text-[10px] text-muted">{fact.fileName} · SHA-256 {fact.sha256.slice(0, 12)}… · line {fact.lineNumber}, offset {fact.sourceOffset}–{fact.endOffset} · {fact.obligationKey.replaceAll("_", " ")} · deterministic confidence {Math.round(fact.confidence * 100)}%</p>
+                  <div className="mt-2 flex items-center gap-2"><span className={`rounded-full border px-2 py-0.5 text-[10px] ${fact.reviewStatus === "accepted" ? "border-[#c8d5cb] bg-accent-tint text-accent" : fact.reviewStatus === "rejected" ? "border-red-200 bg-red-50 text-red-800" : "border-hairline bg-bg text-muted"}`}>{fact.reviewStatus}</span>{fact.reviewStatus === "pending" && <><button type="button" onClick={() => setExtractedFacts((current) => current.map((item) => item.id === fact.id ? { ...item, reviewStatus: "accepted" } : item))} className="rounded bg-accent px-2 py-1 text-[10px] font-semibold text-white">Accept</button><button type="button" onClick={() => setExtractedFacts((current) => current.map((item) => item.id === fact.id ? { ...item, reviewStatus: "rejected" } : item))} className="rounded border border-hairline px-2 py-1 text-[10px]">Reject</button></>}</div>
+                </li>)}</ul>
+                {draftSections.length > 0 && <div className="mt-4 border-t border-hairline pt-3"><h4 className="text-xs font-semibold">Draft sections · source badges</h4><ul className="mt-2 space-y-2">{draftSections.map((section) => <li key={section.obligationKey} className="rounded border border-hairline bg-surface p-3"><p className="text-[10px] font-semibold uppercase text-accent">{section.obligationKey.replaceAll("_", " ")}</p><p className="mt-1 whitespace-pre-wrap text-xs leading-5">{section.content}</p><p className="mt-2 text-[10px] text-muted">Sources: {section.sourceFactIds.map((id) => extractedFacts.find((fact) => fact.id === id)?.fileName ?? "prior source").join(", ")} · accepted facts only</p></li>)}</ul></div>}
+                <p className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-[10px] leading-4 text-amber-950">Gap warning: any Annex XI section without an accepted source fact needs evidence or manual drafting. Extracted text may omit context or contain errors; review is required.</p>
+                {provenanceChanges.length > 0 && <p className="mt-2 rounded border border-hairline bg-surface p-2 text-[10px] text-muted">Release provenance changes vs v2.0: {provenanceChanges.map((change) => `${change.obligationKey.replaceAll("_", " ")} (${change.contentChanged ? "text changed" : "source links changed"}, +${change.sourcesAdded.length}/-${change.sourcesRemoved.length} sources)`).join("; ")}</p>}
+              </section>
+
               <ReviewPackageDownload packageData={demoPackageData} />
 
               <ol className="mt-4 space-y-3">
@@ -402,7 +444,7 @@ export default function SyntheticReviewDemo() {
                               <p className="mt-2 text-xs leading-5 text-muted">{item.excerpt}</p>
                               <SyntheticFiles item={item} onRemove={removeSyntheticFile} />
                               <label className="mt-2 block text-[10px] text-muted">Attach synthetic browser-only file
-                                <input type="file" accept=".pdf,.txt,.csv,.png,.jpg,.jpeg,.docx" onChange={(event) => { attachSyntheticFile(item.id, event.target.files?.[0]); event.target.value = ""; }} className="mt-1 block max-w-full text-[10px]" />
+                                <input type="file" accept=".pdf,.txt,.md,.json,.csv,.png,.jpg,.jpeg,.docx" onChange={(event) => { attachSyntheticFile(item.id, event.target.files?.[0]); event.target.value = ""; }} className="mt-1 block max-w-full text-[10px]" />
                               </label>
                               {item.rationale && <p className="mt-2 rounded border border-red-100 bg-white px-2 py-1.5 text-[11px] text-red-800">Reviewer rationale: {item.rationale}</p>}
                               {documentStatus === "in_review" && item.reviewStatus !== "reviewed" && (
