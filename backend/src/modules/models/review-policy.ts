@@ -5,7 +5,7 @@ export type ReviewStatus =
 
 export class WorkspaceAccessError extends Error {
   constructor(
-    public readonly statusCode: 400 | 403 | 404 | 409,
+    public readonly statusCode: 400 | 403 | 404 | 409 | 503,
     message: string,
   ) {
     super(message);

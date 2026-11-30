@@ -1,10 +1,12 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { createHash, randomUUID } from "node:crypto";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { withUserContext } from "../../db/index.js";
 import {
   auditEvents,
   documentClaimEvidence,
   documentClaims,
   documentVersions,
+  evidenceFiles,
   evidenceItems,
   obligationClaimLinks,
   modelVersions,
@@ -14,6 +16,7 @@ import {
   workspaceObligations,
 } from "../../db/schema.js";
 import { ANNEX_XI_OBLIGATIONS, resolveObligationTransition, summarizeObligationBlockers, type AnnexXIObligationKey, type AnnexXIObligationStatus } from "./annex-xi-obligations.js";
+import { evidenceStorage, makeEvidenceStorageKey, validateEvidenceFile } from "./evidence-storage.js";
 import {
   resolveReviewTransition,
   WorkspaceAccessError,
@@ -281,12 +284,15 @@ async function getObligationCoverage(
       eq(obligationClaimLinks.obligationId, obligationId),
       eq(obligationClaimLinks.documentId, documentId),
     ));
+  const evidenceIds = [...new Set(claimLinks.flatMap((item) => item.evidenceId ? [item.evidenceId] : []))];
+  const files = await listActiveEvidenceFiles(tx, organizationId, modelId, modelVersionId, evidenceIds);
   const claimIds = [...new Set(claimLinks.map((item) => item.claimId))];
   return {
     claimIds,
     evidence: claimLinks.filter((item) => item.evidenceId && item.reviewStatus).map((item) => ({
       claimId: item.claimId,
       reviewStatus: item.reviewStatus!,
+      fileCount: files.filter((file) => file.evidenceId === item.evidenceId).length,
     })),
   };
 }
@@ -360,6 +366,7 @@ export async function listAnnexXIObligations(
         eq(obligationClaimLinks.modelVersionId, modelVersionId),
         eq(obligationClaimLinks.documentId, document.id),
       )) : [];
+    const evidenceFilesByEvidence = await listActiveEvidenceFiles(tx, organizationId, modelId, modelVersionId, [...new Set(evidence.map((item) => item.evidenceId))]);
     const audit = rows.length ? await tx.select({
       id: auditEvents.id,
       entityId: auditEvents.entityId,
@@ -389,6 +396,7 @@ export async function listAnnexXIObligations(
         documentStatus: document?.status ?? null,
         claimCount: linkedClaimIds.length,
         evidenceCount: new Set(linkedEvidence.map((item) => item.evidenceId)).size,
+        evidenceFileCount: evidenceFilesByEvidence.filter((file) => linkedEvidence.some((item) => item.evidenceId === file.evidenceId)).length,
         blockers,
         allClaims: claims,
         claims: linkedClaimIds.map((claimId) => {
@@ -399,6 +407,7 @@ export async function listAnnexXIObligations(
             text: claim?.text ?? "Claim unavailable",
             section: claim?.section ?? "",
             evidenceCount: new Set(claimEvidence.map((item) => item.evidenceId)).size,
+            evidenceFileCount: evidenceFilesByEvidence.filter((file) => claimEvidence.some((item) => item.evidenceId === file.evidenceId)).length,
             blockers: summarizeObligationBlockers([claimId], claimEvidence),
           };
         }),
@@ -595,6 +604,219 @@ export async function listDocumentAuditEvents(
   });
 }
 
+async function listActiveEvidenceFiles(
+  tx: Parameters<Parameters<typeof withUserContext>[1]>[0],
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  evidenceIds: string[],
+) {
+  if (!evidenceIds.length) return [];
+  return tx.select({
+    id: evidenceFiles.id,
+    evidenceId: evidenceFiles.evidenceId,
+    fileName: evidenceFiles.fileName,
+    mimeType: evidenceFiles.mimeType,
+    byteSize: evidenceFiles.byteSize,
+    sha256: evidenceFiles.sha256,
+    uploadedBySubject: evidenceFiles.uploadedBySubject,
+    uploadedAt: evidenceFiles.uploadedAt,
+  }).from(evidenceFiles).where(and(
+    eq(evidenceFiles.organizationId, organizationId),
+    eq(evidenceFiles.modelId, modelId),
+    eq(evidenceFiles.modelVersionId, modelVersionId),
+    inArray(evidenceFiles.evidenceId, evidenceIds),
+    isNull(evidenceFiles.deletedAt),
+  )).orderBy(desc(evidenceFiles.uploadedAt));
+}
+
+export async function uploadEvidenceFile(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  evidenceId: string,
+  input: { fileName: string; mimeType: string; bytes: Buffer },
+) {
+  let metadata: ReturnType<typeof validateEvidenceFile>;
+  try {
+    metadata = validateEvidenceFile(input.fileName, input.mimeType, input.bytes);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "invalid_evidence_file";
+    throw new WorkspaceAccessError(400, message);
+  }
+  const fileId = randomUUID();
+  const storageKey = makeEvidenceStorageKey(organizationId, evidenceId, fileId);
+  let stored = false;
+  try {
+    return await withUserContext(userSubject, async (contextTx) => {
+      const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+      requireEditor(membership.role);
+      const [evidence] = await contextTx.select({ id: evidenceItems.id }).from(evidenceItems).where(and(
+        eq(evidenceItems.id, evidenceId),
+        eq(evidenceItems.organizationId, organizationId),
+        eq(evidenceItems.modelId, modelId),
+        eq(evidenceItems.modelVersionId, modelVersionId),
+      )).limit(1);
+      if (!evidence) throw new WorkspaceAccessError(404, "evidence_not_found");
+
+      await evidenceStorage.put(storageKey, input.bytes, metadata.mimeType);
+      stored = true;
+      const [file] = await contextTx.insert(evidenceFiles).values({
+        id: fileId,
+        organizationId,
+        modelId,
+        modelVersionId,
+        evidenceId,
+        fileName: metadata.fileName,
+        mimeType: metadata.mimeType,
+        byteSize: metadata.byteSize,
+        sha256: metadata.sha256,
+        storageKey,
+        uploadedBySubject: userSubject,
+      }).returning({
+        id: evidenceFiles.id,
+        evidenceId: evidenceFiles.evidenceId,
+        fileName: evidenceFiles.fileName,
+        mimeType: evidenceFiles.mimeType,
+        byteSize: evidenceFiles.byteSize,
+        sha256: evidenceFiles.sha256,
+        uploadedBySubject: evidenceFiles.uploadedBySubject,
+        uploadedAt: evidenceFiles.uploadedAt,
+      });
+      if (!file) throw new Error("Evidence file metadata insert returned no row");
+      await contextTx.insert(auditEvents).values({
+        organizationId,
+        actorSubject: userSubject,
+        action: "evidence.file_uploaded",
+        entityType: "evidence_file",
+        entityId: fileId,
+        comment: JSON.stringify({ evidenceId, fileName: metadata.fileName, mimeType: metadata.mimeType, byteSize: metadata.byteSize, sha256: metadata.sha256 }),
+      });
+      return file;
+    });
+  } catch (error) {
+    if (stored) await evidenceStorage.delete(storageKey).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function downloadEvidenceFile(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  evidenceId: string,
+  fileId: string,
+) {
+  const file = await withUserContext(userSubject, async (tx) => {
+    await assertModelAccess(tx, userSubject, organizationId, modelId);
+    const [row] = await tx.select({
+      id: evidenceFiles.id,
+      evidenceId: evidenceFiles.evidenceId,
+      fileName: evidenceFiles.fileName,
+      mimeType: evidenceFiles.mimeType,
+      byteSize: evidenceFiles.byteSize,
+      sha256: evidenceFiles.sha256,
+      storageKey: evidenceFiles.storageKey,
+      uploadedAt: evidenceFiles.uploadedAt,
+    }).from(evidenceFiles).where(and(
+      eq(evidenceFiles.id, fileId),
+      eq(evidenceFiles.evidenceId, evidenceId),
+      eq(evidenceFiles.organizationId, organizationId),
+      eq(evidenceFiles.modelId, modelId),
+      eq(evidenceFiles.modelVersionId, modelVersionId),
+      isNull(evidenceFiles.deletedAt),
+    )).limit(1);
+    if (!row) throw new WorkspaceAccessError(404, "evidence_file_not_found");
+    return row;
+  });
+
+  let bytes: Buffer;
+  try {
+    bytes = await evidenceStorage.get(file.storageKey);
+  } catch {
+    throw new WorkspaceAccessError(503, "evidence_file_unavailable");
+  }
+  const checksum = createHash("sha256").update(bytes).digest("hex");
+  if (bytes.length !== file.byteSize || checksum !== file.sha256) throw new WorkspaceAccessError(503, "evidence_file_integrity_check_failed");
+  await withUserContext(userSubject, async (tx) => {
+    await assertModelAccess(tx, userSubject, organizationId, modelId);
+    const [active] = await tx.select({ id: evidenceFiles.id }).from(evidenceFiles).where(and(
+      eq(evidenceFiles.id, fileId),
+      eq(evidenceFiles.organizationId, organizationId),
+      eq(evidenceFiles.evidenceId, evidenceId),
+      isNull(evidenceFiles.deletedAt),
+    )).limit(1);
+    if (!active) throw new WorkspaceAccessError(404, "evidence_file_not_found");
+    await tx.insert(auditEvents).values({
+      organizationId,
+      actorSubject: userSubject,
+      action: "evidence.file_downloaded",
+      entityType: "evidence_file",
+      entityId: fileId,
+      comment: JSON.stringify({ evidenceId, fileName: file.fileName, sha256: file.sha256 }),
+    });
+  });
+  return { ...file, bytes };
+}
+
+export async function deleteEvidenceFile(
+  userSubject: string,
+  organizationId: string,
+  modelId: string,
+  modelVersionId: string,
+  evidenceId: string,
+  fileId: string,
+) {
+  const rollback = { removed: undefined as { key: string; bytes: Buffer; mimeType: import("./evidence-storage.js").EvidenceMimeType } | undefined };
+  try {
+    const result = await withUserContext(userSubject, async (contextTx) => {
+      const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+      requireEditor(membership.role);
+      return contextTx.transaction(async (tx) => {
+        const [file] = await tx.select({
+          id: evidenceFiles.id,
+          fileName: evidenceFiles.fileName,
+          mimeType: evidenceFiles.mimeType,
+          sha256: evidenceFiles.sha256,
+          storageKey: evidenceFiles.storageKey,
+        }).from(evidenceFiles).where(and(
+          eq(evidenceFiles.id, fileId),
+          eq(evidenceFiles.evidenceId, evidenceId),
+          eq(evidenceFiles.organizationId, organizationId),
+          eq(evidenceFiles.modelId, modelId),
+          eq(evidenceFiles.modelVersionId, modelVersionId),
+          isNull(evidenceFiles.deletedAt),
+        )).limit(1).for("update");
+        if (!file) throw new WorkspaceAccessError(404, "evidence_file_not_found");
+        const bytes = await evidenceStorage.get(file.storageKey);
+        if (createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new WorkspaceAccessError(503, "evidence_file_integrity_check_failed");
+        await evidenceStorage.delete(file.storageKey);
+        rollback.removed = { key: file.storageKey, bytes, mimeType: file.mimeType as import("./evidence-storage.js").EvidenceMimeType };
+        const now = new Date();
+        await tx.update(evidenceFiles).set({ deletedBySubject: userSubject, deletedAt: now }).where(and(
+          eq(evidenceFiles.id, fileId), eq(evidenceFiles.organizationId, organizationId), isNull(evidenceFiles.deletedAt),
+        ));
+        await tx.insert(auditEvents).values({
+          organizationId,
+          actorSubject: userSubject,
+          action: "evidence.file_deleted",
+          entityType: "evidence_file",
+          entityId: fileId,
+          comment: JSON.stringify({ evidenceId, fileName: file.fileName, mimeType: file.mimeType, sha256: file.sha256 }),
+        });
+        return { id: fileId, deletedAt: now };
+      });
+    });
+    rollback.removed = undefined;
+    return result;
+  } catch (error) {
+    if (rollback.removed) await evidenceStorage.put(rollback.removed.key, rollback.removed.bytes, rollback.removed.mimeType, true).catch(() => undefined);
+    throw error;
+  }
+}
+
 export async function listDocumentClaimEvidence(
   userSubject: string,
   organizationId: string,
@@ -644,8 +866,10 @@ export async function listDocumentClaimEvidence(
           inArray(auditEvents.entityId, evidenceIds),
         )).orderBy(desc(auditEvents.occurredAt))
       : [];
+    const files = await listActiveEvidenceFiles(tx, organizationId, modelId, modelVersionId, evidenceIds);
     return links.map((link) => ({
       ...link,
+      files: files.filter((file) => file.evidenceId === link.evidenceId),
       history: history.filter((event) => event.entityId === link.evidenceId),
     }));
   });
@@ -665,7 +889,7 @@ export async function listModelVersionEvidence(
       eq(modelVersions.modelId, modelId),
     )).limit(1);
     if (!version) throw new WorkspaceAccessError(404, "model_version_not_found");
-    return tx.select({
+    const rows = await tx.select({
       id: evidenceItems.id,
       sourceName: evidenceItems.sourceName,
       sourceLocation: evidenceItems.sourceLocation,
@@ -678,6 +902,8 @@ export async function listModelVersionEvidence(
       eq(evidenceItems.modelId, modelId),
       eq(evidenceItems.modelVersionId, modelVersionId),
     )).orderBy(desc(evidenceItems.createdAt)).limit(100);
+    const files = await listActiveEvidenceFiles(tx, organizationId, modelId, modelVersionId, rows.map((row) => row.id));
+    return rows.map((row) => ({ ...row, files: files.filter((file) => file.evidenceId === row.id) }));
   });
 }
 

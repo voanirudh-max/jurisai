@@ -134,6 +134,35 @@ export const evidenceItems = pgTable(
   ],
 );
 
+export const evidenceFiles = pgTable(
+  "evidence_files",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").notNull(),
+    modelId: uuid("model_id").notNull(),
+    modelVersionId: uuid("model_version_id").notNull(),
+    evidenceId: uuid("evidence_id").notNull(),
+    fileName: varchar("file_name", { length: 200 }).notNull(),
+    mimeType: varchar("mime_type", { length: 127 }).notNull(),
+    byteSize: integer("byte_size").notNull(),
+    sha256: varchar("sha256", { length: 64 }).notNull(),
+    storageKey: varchar("storage_key", { length: 200 }).notNull(),
+    uploadedBySubject: varchar("uploaded_by_subject", { length: 255 }).notNull(),
+    uploadedAt: timestamp("uploaded_at", { withTimezone: true }).defaultNow().notNull(),
+    deletedBySubject: varchar("deleted_by_subject", { length: 255 }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (table) => [
+    unique("evidence_files_scope_id_unique").on(table.organizationId, table.modelId, table.modelVersionId, table.evidenceId, table.id),
+    unique("evidence_files_storage_key_unique").on(table.storageKey),
+    foreignKey({
+      columns: [table.organizationId, table.modelId, table.modelVersionId, table.evidenceId],
+      foreignColumns: [evidenceItems.organizationId, evidenceItems.modelId, evidenceItems.modelVersionId, evidenceItems.id],
+      name: "evidence_files_evidence_fk",
+    }).onDelete("cascade"),
+  ],
+);
+
 export const documentClaims = pgTable(
   "document_claims",
   {

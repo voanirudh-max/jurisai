@@ -201,6 +201,35 @@ export async function reviewEvidenceAction(organizationId, modelId, modelVersion
   redirect("/workspace?evidenceUpdated=1");
 }
 
+export async function uploadEvidenceFileAction(organizationId, modelId, modelVersionId, evidenceId, formData) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const file = formData.get("file");
+  if (![organizationId, modelId, modelVersionId, evidenceId].every((id) => uuid.test(id)) || !(file instanceof File) || file.size < 1 || file.size > 10 * 1024 * 1024) {
+    redirect("/workspace?error=Choose%20a%20file%20up%20to%2010%20MB.");
+  }
+  const upload = new FormData();
+  upload.set("file", file, file.name);
+  try {
+    await backendRequest(`/v1/workspaces/${organizationId}/models/${modelId}/versions/${modelVersionId}/evidence/${evidenceId}/files`, { method: "POST", body: upload });
+  } catch {
+    redirect("/workspace?error=File%20upload%20failed.%20Check%20the%20file%20type%20and%20your%20workspace%20role.");
+  }
+  revalidatePath("/workspace");
+  redirect("/workspace?evidenceUpdated=1");
+}
+
+export async function deleteEvidenceFileAction(organizationId, modelId, modelVersionId, evidenceId, fileId) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (![organizationId, modelId, modelVersionId, evidenceId, fileId].every((id) => uuid.test(id))) redirect("/workspace?error=Invalid%20file%20reference.");
+  try {
+    await backendRequest(`/v1/workspaces/${organizationId}/models/${modelId}/versions/${modelVersionId}/evidence/${evidenceId}/files/${fileId}`, { method: "DELETE" });
+  } catch {
+    redirect("/workspace?error=File%20could%20not%20be%20removed.");
+  }
+  revalidatePath("/workspace");
+  redirect("/workspace?evidenceUpdated=1");
+}
+
 export async function updateAnnexXIObligationAction(organizationId, modelId, modelVersionId, obligationKey, formData) {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const allowedKeys = ["model_overview", "architecture_design", "training_validation_data", "evaluation_testing", "risk_management", "cybersecurity", "compute_training", "energy_consumption"];

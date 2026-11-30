@@ -77,12 +77,12 @@ export function AnnexXIWorkboard({ obligations, members = [], role, updateAction
                 <span className="rounded-full border border-hairline bg-surface px-2 py-1 text-[10px] font-medium text-ink">{STATUS_LABELS[item.status] ?? item.status}</span>
               </div>
               <p className="mt-2 text-xs leading-5 text-muted">{item.description}</p>
-              <p className="mt-2 text-[11px] text-muted">{item.claimCount} linked claims · {item.evidenceCount} evidence records</p>
+              <p className="mt-2 text-[11px] text-muted">{item.claimCount} linked claims · {item.evidenceCount} evidence records · {item.evidenceFileCount ?? 0} attached files</p>
               {item.blockers.length > 0 && <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Obligation blockers">
                 {item.blockers.map((blocker) => <li key={blocker} className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] text-amber-950">{BLOCKER_LABELS[blocker] ?? blocker}</li>)}
               </ul>}
               {item.claims.length > 0 && <ul className="mt-2 space-y-1 text-[11px]">
-                {item.claims.map((claim) => <li key={claim.claimId}><a className="text-accent underline decoration-dotted underline-offset-2" href={`#claim-${item.documentId ? `${item.documentId}-` : ""}${encodeURIComponent(claim.claimId)}`}>{claim.section || item.section} · {claim.text.slice(0, 130)}{claim.text.length > 130 ? "…" : ""}</a> <span className="text-dim">({claim.evidenceCount} evidence)</span></li>)}
+                {item.claims.map((claim) => <li key={claim.claimId}><a className="text-accent underline decoration-dotted underline-offset-2" href={`#claim-${item.documentId ? `${item.documentId}-` : ""}${encodeURIComponent(claim.claimId)}`}>{claim.section || item.section} · {claim.text.slice(0, 130)}{claim.text.length > 130 ? "…" : ""}</a> <span className="text-dim">({claim.evidenceCount} evidence · {claim.evidenceFileCount ?? 0} files)</span></li>)}
               </ul>}
               {(canEditThis || canApproveThis) && <form action={updateAction.bind(null, item.key)} className="mt-3 grid gap-2 border-t border-hairline pt-3 sm:grid-cols-2">
                 {item.documentId && <input type="hidden" name="documentId" value={item.documentId} />}

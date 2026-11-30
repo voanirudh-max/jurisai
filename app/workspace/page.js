@@ -14,6 +14,8 @@ import {
   reviewEvidenceAction,
   transitionDocumentAction,
   updateAnnexXIObligationAction,
+  uploadEvidenceFileAction,
+  deleteEvidenceFileAction,
 } from "./actions";
 import { InvitationForm } from "./invitation-form";
 import { EvidenceCoverage, summarizeEvidenceCoverage } from "./evidence-coverage";
@@ -158,6 +160,7 @@ export default async function WorkspacePage({ searchParams }) {
                                           const canEditEvidence = ["owner", "editor"].includes(workspace.role) && ["draft", "changes_requested"].includes(document.status);
                                           const attachAction = attachClaimEvidenceAction.bind(null, workspace.id, model.id, version.id, document.id);
                                           const evidenceReviewAction = reviewEvidenceAction.bind(null, workspace.id, model.id, version.id);
+                                          const uploadFileAction = uploadEvidenceFileAction.bind(null, workspace.id, model.id, version.id);
                                           const addClaimAction = createDocumentClaimAction.bind(null, workspace.id, model.id, version.id, document.id);
                                           const linkEvidenceAction = linkClaimEvidenceAction.bind(null, workspace.id, model.id, version.id, document.id);
                                           const evidenceSummary = summarizeEvidenceCoverage(document.content, document.claims ?? [], document.evidence ?? []);
@@ -181,11 +184,16 @@ export default async function WorkspacePage({ searchParams }) {
                                                 </aside>
                                               )}
                                               <EvidenceCoverage
+                                                organizationId={workspace.id}
+                                                modelId={model.id}
+                                                modelVersionId={version.id}
                                                 documentId={document.id}
                                                 content={document.content}
                                                 storedClaims={document.claims ?? []}
                                                 evidenceLinks={document.evidence ?? []}
                                                 availableEvidence={document.availableEvidence ?? []}
+                                                uploadFileAction={canEditEvidence ? uploadFileAction : null}
+                                                deleteFileAction={canEditEvidence ? deleteEvidenceFileAction.bind(null, workspace.id, model.id, version.id) : null}
                                                 attachAction={canEditEvidence ? attachAction : null}
                                                 linkEvidenceAction={canEditEvidence ? linkEvidenceAction : null}
                                                 createClaimAction={canEditEvidence ? addClaimAction : null}
@@ -292,7 +300,7 @@ export default async function WorkspacePage({ searchParams }) {
           </form>
         )}
 
-        <div className="mt-10 border-t border-hairline pt-5 text-xs leading-5 text-dim">Early access foundation. Do not upload customer evidence or confidential documents yet; private file storage and retention controls are not enabled.</div>
+        <div className="mt-10 border-t border-hairline pt-5 text-xs leading-5 text-dim">Private evidence uploads are stored on this backend host for development. Upload synthetic or non-confidential files only; production object storage, backups, and retention controls are not configured.</div>
       </div>
     </main>
   );

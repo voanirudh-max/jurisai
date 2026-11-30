@@ -125,8 +125,9 @@ export default function SyntheticReviewDemo() {
   const [error, setError] = useState("");
 
   const counts = useMemo(() => {
-    const tally = { total: claims.length, needsEvidence: 0, needsReview: 0, conflicts: 0, reviewed: 0 };
+    const tally = { total: claims.length, needsEvidence: 0, needsReview: 0, conflicts: 0, reviewed: 0, fileBacked: 0 };
     for (const claim of claims) {
+      if (evidence.some((item) => claim.evidenceIds.includes(item.id) && item.files?.length)) tally.fileBacked += 1;
       const status = claimStatus(claim, evidence);
       if (status === "Needs evidence") tally.needsEvidence += 1;
       else if (status === "Evidence not reviewed") tally.needsReview += 1;
@@ -168,6 +169,20 @@ export default function SyntheticReviewDemo() {
       ? { ...source, reviewStatus: nextStatus, rationale: nextStatus === "conflicting" ? rationale : "" }
       : source));
     record(`${evidenceStatusLabel(nextStatus)}: ${item.name}`, rationale);
+  }
+
+  async function attachSyntheticFile(evidenceId, file) {
+    if (!file || file.size < 1 || file.size > 10 * 1024 * 1024) return;
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    const sha256 = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    setEvidence((current) => current.map((item) => item.id === evidenceId ? {
+      ...item,
+      files: [...(item.files ?? []), { id: crypto.randomUUID(), name: file.name, mimeType: file.type || "application/octet-stream", byteSize: file.size, sha256, file }],
+    } : item));
+  }
+
+  function removeSyntheticFile(evidenceId, fileId) {
+    setEvidence((current) => current.map((item) => item.id === evidenceId ? { ...item, files: (item.files ?? []).filter((file) => file.id !== fileId) } : item));
   }
 
   function updateObligation(obligation, formData) {
@@ -294,13 +309,14 @@ export default function SyntheticReviewDemo() {
                 <span className="rounded border border-hairline px-2.5 py-1 text-[11px] font-medium capitalize text-muted">{statusLabel}</span>
               </div>
 
-              <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5" aria-label="Evidence readiness summary">
+              <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6" aria-label="Evidence readiness summary">
                 {[
                   [counts.total, "Candidate claims"],
                   [counts.needsEvidence, "Need evidence"],
                   [counts.needsReview, "Awaiting review"],
                   [counts.conflicts, "Conflicts"],
                   [counts.reviewed, "Reviewed"],
+                  [counts.fileBacked, "File-backed"],
                 ].map(([value, label]) => (
                   <div key={label} className="rounded-md bg-bg px-3 py-2.5">
                     <p className="text-lg font-semibold leading-none">{value}</p>
@@ -336,6 +352,10 @@ export default function SyntheticReviewDemo() {
                                 <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${evidenceTone(item.reviewStatus)}`}>{evidenceStatusLabel(item.reviewStatus)}</span>
                               </div>
                               <p className="mt-2 text-xs leading-5 text-muted">{item.excerpt}</p>
+                              <SyntheticFiles item={item} onRemove={removeSyntheticFile} />
+                              <label className="mt-2 block text-[10px] text-muted">Attach synthetic browser-only file
+                                <input type="file" accept=".pdf,.txt,.csv,.png,.jpg,.jpeg,.docx" onChange={(event) => { attachSyntheticFile(item.id, event.target.files?.[0]); event.target.value = ""; }} className="mt-1 block max-w-full text-[10px]" />
+                              </label>
                               {item.rationale && <p className="mt-2 rounded border border-red-100 bg-white px-2 py-1.5 text-[11px] text-red-800">Reviewer rationale: {item.rationale}</p>}
                               {documentStatus === "in_review" && item.reviewStatus !== "reviewed" && (
                                 <div className="mt-3 flex flex-wrap items-end gap-2">
@@ -496,6 +516,7 @@ export default function SyntheticReviewDemo() {
                       <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-medium ${evidenceTone(item.reviewStatus)}`}>{evidenceStatusLabel(item.reviewStatus)}</span>
                     </div>
                     <p className="mt-1 text-[10px] text-muted">{item.location}{item.claimId ? ` · linked to ${item.claimId}` : " · not linked"}</p>
+                    <SyntheticFiles item={item} onRemove={removeSyntheticFile} />
                   </li>
                 ))}
               </ul>
@@ -515,4 +536,16 @@ export default function SyntheticReviewDemo() {
       </div>
     </main>
   );
+}
+
+function SyntheticFiles({ item, onRemove }) {
+  if (!item.files?.length) return null;
+  return <ul className="mt-2 space-y-1">{item.files.map((entry) => (
+    <li key={entry.id} className="break-all rounded border border-hairline bg-surface p-2 text-[10px] text-muted">
+      {entry.name} · {entry.mimeType} · {entry.byteSize} bytes · SHA-256 {entry.sha256.slice(0, 16)}…
+      <button type="button" onClick={() => { const url = URL.createObjectURL(entry.file); const anchor = document.createElement("a"); anchor.href = url; anchor.download = entry.name; anchor.click(); URL.revokeObjectURL(url); }} className="ml-2 underline">Download</button>
+      <button type="button" onClick={() => onRemove(item.id, entry.id)} className="ml-2 underline">Remove</button>
+      <span className="ml-2 text-dim">Browser only</span>
+    </li>
+  ))}</ul>;
 }

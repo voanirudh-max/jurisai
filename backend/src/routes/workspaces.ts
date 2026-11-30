@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { Readable } from "node:stream";
 import { z } from "zod";
 import { authenticate, authenticateWithVerifiedEmail } from "../auth/cognito.js";
 import {
@@ -23,6 +24,9 @@ import {
   WorkspaceAccessError,
   transitionDocumentReview,
   reviewEvidenceReference,
+  uploadEvidenceFile,
+  downloadEvidenceFile,
+  deleteEvidenceFile,
 } from "../modules/models/service.js";
 import { ANNEX_XI_OBLIGATIONS, type AnnexXIObligationKey } from "../modules/models/annex-xi-obligations.js";
 import {
@@ -64,6 +68,7 @@ const versionParams = z.object({
 });
 const documentParams = versionParams.extend({ documentId: z.string().uuid() });
 const evidenceParams = versionParams.extend({ evidenceId: z.string().uuid() });
+const evidenceFileParams = evidenceParams.extend({ fileId: z.string().uuid() });
 const obligationParams = versionParams.extend({ obligationKey: z.enum(ANNEX_XI_OBLIGATIONS.map((item) => item.key) as [string, ...string[]]) });
 const obligationQuery = z.object({ documentId: z.string().uuid().optional() });
 const obligationUpdateBody = z.object({
@@ -134,6 +139,49 @@ const MAX_GENERATION_METADATA_BYTES = 8 * 1024;
 export async function registerWorkspaceRoutes(
   app: FastifyInstance,
 ): Promise<void> {
+  const evidenceFileBase = "/v1/workspaces/:organizationId/models/:modelId/versions/:modelVersionId/evidence/:evidenceId/files";
+  app.post(evidenceFileBase, { preHandler: authenticate, bodyLimit: 11 * 1024 * 1024 }, async (request, reply) => {
+    const params = evidenceParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "invalid_request" });
+    try {
+      const part = await request.file();
+      if (!part) return reply.code(400).send({ error: "file_required" });
+      const bytes = await part.toBuffer();
+      if (part.file.truncated) return reply.code(413).send({ error: "file_too_large" });
+      const file = await uploadEvidenceFile(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, params.data.evidenceId, {
+        fileName: part.filename, mimeType: part.mimetype, bytes,
+      });
+      return reply.code(201).send(file);
+    } catch (error) {
+      if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message });
+      if (error && typeof error === "object" && "code" in error && error.code === "FST_REQ_FILE_TOO_LARGE") return reply.code(413).send({ error: "file_too_large" });
+      throw error;
+    }
+  });
+  app.get(`${evidenceFileBase}/:fileId`, { preHandler: authenticate }, async (request, reply) => {
+    const params = evidenceFileParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "invalid_request" });
+    try {
+      const file = await downloadEvidenceFile(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, params.data.evidenceId, params.data.fileId);
+      const safeName = file.fileName.replace(/[^A-Za-z0-9._-]/g, "_");
+      return reply.header("content-type", file.mimeType).header("content-length", file.byteSize)
+        .header("content-disposition", `attachment; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(file.fileName)}`)
+        .header("cache-control", "private, no-store").send(Readable.from([file.bytes]));
+    } catch (error) {
+      if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message });
+      throw error;
+    }
+  });
+  app.delete(`${evidenceFileBase}/:fileId`, { preHandler: authenticate }, async (request, reply) => {
+    const params = evidenceFileParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "invalid_request" });
+    try {
+      return await deleteEvidenceFile(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, params.data.evidenceId, params.data.fileId);
+    } catch (error) {
+      if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message });
+      throw error;
+    }
+  });
   app.post("/v1/invitations/accept", { preHandler: authenticateWithVerifiedEmail }, async (request, reply) => {
     const body = acceptInvitationBody.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "invalid_request", issues: body.error.issues });

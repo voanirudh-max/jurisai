@@ -80,7 +80,7 @@ export function readEvidenceMap(content, storedClaims = []) {
   return [...mergedStored, ...embedded.filter((claim) => !storedIds.has(claim.id))].slice(0, 100);
 }
 
-export function EvidenceCoverage({ content, storedClaims = [], evidenceLinks = [], availableEvidence = [], attachAction, linkEvidenceAction, createClaimAction, reviewAction, canAttach = false, canReview = false, documentId }) {
+export function EvidenceCoverage({ content, storedClaims = [], evidenceLinks = [], availableEvidence = [], attachAction, linkEvidenceAction, createClaimAction, reviewAction, uploadFileAction, deleteFileAction, canAttach = false, canReview = false, documentId, organizationId, modelId, modelVersionId }) {
   const claims = readEvidenceMap(content, storedClaims);
   const summary = summarizeEvidenceCoverage(content, storedClaims, evidenceLinks);
 
@@ -88,7 +88,7 @@ export function EvidenceCoverage({ content, storedClaims = [], evidenceLinks = [
     <section className="mt-3 rounded-md border border-hairline bg-bg p-3" aria-label="Evidence coverage">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-xs font-semibold text-ink">Claim evidence</h3>
-        {claims?.length > 0 && <p className="text-xs text-muted">{summary.reviewed} of {claims.length} claims have reviewed evidence</p>}
+        {claims?.length > 0 && <p className="text-xs text-muted">{summary.reviewed} of {claims.length} claims have reviewed evidence · {summary.fileBacked} claims link to files</p>}
       </div>
       {claims.length > 0 && (
         <p className="mt-2 text-xs leading-5 text-muted">
@@ -105,6 +105,7 @@ export function EvidenceCoverage({ content, storedClaims = [], evidenceLinks = [
             {availableEvidence.map((item) => (
               <li key={item.id} className="rounded bg-surface p-2">
                 <p>{item.sourceName} · {item.sourceLocation} · {item.reviewStatus}</p>
+                <EvidenceFileList item={item} uploadFileAction={uploadFileAction} deleteFileAction={deleteFileAction} organizationId={organizationId} modelId={modelId} modelVersionId={modelVersionId} />
                 {item.sourceValue && <details className="mt-1">
                   <summary className="cursor-pointer text-ink">View supplied answer</summary>
                   <pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-xs">{item.sourceValue}</pre>
@@ -187,11 +188,13 @@ export function EvidenceCoverage({ content, storedClaims = [], evidenceLinks = [
                     {linkedEvidence.map((item) => (
                       <li key={item.evidenceId} className="rounded bg-bg p-2">
                         <p>Source: {item.sourceName} · {item.sourceLocation} · {item.reviewStatus}</p>
+                        <p className="mt-1 text-[11px] text-dim">{item.files?.length ?? 0} attached files</p>
                         {item.sourceValue && <details className="mt-1">
                           <summary className="cursor-pointer text-ink">View supplied answer</summary>
                           <pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-xs">{item.sourceValue}</pre>
                           <p className="mt-1 text-[11px] text-dim">This answer was supplied in the generation form; the review status applies to this evidence record.</p>
                         </details>}
+                        <EvidenceFileList item={item} uploadFileAction={uploadFileAction} deleteFileAction={deleteFileAction} organizationId={organizationId} modelId={modelId} modelVersionId={modelVersionId} />
                         {canReview && reviewAction && (
                           <div className="mt-2 flex flex-col gap-2">
                             {item.reviewStatus !== "reviewed" && <form action={reviewAction.bind(null, item.evidenceId)} className="flex flex-wrap items-end gap-2">
@@ -265,11 +268,34 @@ export function EvidenceCoverage({ content, storedClaims = [], evidenceLinks = [
   );
 }
 
+function EvidenceFileList({ item, uploadFileAction, deleteFileAction, organizationId, modelId, modelVersionId }) {
+  const files = item.files ?? [];
+  const evidenceId = item.evidenceId ?? item.id;
+  return (
+    <div className="mt-2 space-y-2">
+      {files.map((file) => (
+        <div key={file.id} className="rounded border border-hairline bg-bg p-2 text-[11px] text-muted">
+          <p className="font-medium text-ink">{file.fileName} · {(file.byteSize / 1024).toFixed(1)} KB · {file.mimeType}</p>
+          <p className="break-all">SHA-256: {file.sha256}</p>
+          {organizationId && modelId && modelVersionId && <a className="mr-3 underline" href={`/workspace/evidence-files/${organizationId}/${modelId}/${modelVersionId}/${evidenceId}/${file.id}`}>Download</a>}
+          {deleteFileAction && <form action={deleteFileAction.bind(null, evidenceId, file.id)} className="inline"><button className="underline">Remove</button></form>}
+        </div>
+      ))}
+      {uploadFileAction && <form action={uploadFileAction.bind(null, evidenceId)} className="flex flex-wrap items-center gap-2">
+        <input type="file" name="file" required accept=".pdf,.txt,.csv,.png,.jpg,.jpeg,.docx" className="max-w-full text-[11px] text-muted" />
+        <button className="rounded border border-hairline px-2 py-1 text-[11px] text-ink">Attach file</button>
+        <span className="text-[10px] text-dim">Max 10 MB. Private local storage.</span>
+      </form>}
+    </div>
+  );
+}
+
 export function summarizeEvidenceCoverage(content, storedClaims = [], evidenceLinks = []) {
   const claims = readEvidenceMap(content, storedClaims);
-  const summary = { total: claims.length, reviewed: 0, needsEvidence: 0, notReviewed: 0, conflicting: 0 };
+  const summary = { total: claims.length, reviewed: 0, needsEvidence: 0, notReviewed: 0, conflicting: 0, fileBacked: 0 };
   for (const claim of claims) {
     const linked = evidenceLinks.filter((item) => item.claimId === claim.id);
+    if (linked.some((item) => item.files?.length > 0)) summary.fileBacked += 1;
     const statuses = [...claim.evidence.map((item) => item.reviewStatus), ...linked.map((item) => item.reviewStatus)];
     const hasConflict = claim.conflict || linked.some((item) => item.reviewStatus === "conflicting");
     if (hasConflict) summary.conflicting += 1;
