@@ -34,6 +34,13 @@ import {
   listEvidenceDrafting,
   reviewExtractedFact,
   generateEvidenceDraftSections,
+  listReviewCollaboration,
+  createReviewTask,
+  updateReviewTaskStatus,
+  addReviewComment,
+  setReviewCommentResolved,
+  configureReviewSignoffs,
+  recordReviewSignoff,
 } from "../modules/models/service.js";
 import { ANNEX_XI_OBLIGATIONS, type AnnexXIObligationKey } from "../modules/models/annex-xi-obligations.js";
 import { compareDraftProvenance } from "../modules/models/evidence-ingestion.js";
@@ -81,6 +88,14 @@ const evidenceParams = versionParams.extend({ evidenceId: z.string().uuid() });
 const evidenceFileParams = evidenceParams.extend({ fileId: z.string().uuid() });
 const extractedFactParams = versionParams.extend({ factId: z.string().uuid() });
 const extractedFactReviewBody = z.object({ reviewStatus: z.enum(["accepted", "rejected"]) }).strict();
+const reviewCollaborationQuery = z.object({ documentId: z.string().uuid() }).strict();
+const reviewTarget = z.object({ targetType: z.enum(["obligation", "claim", "draft_section"]), targetId: z.string().trim().min(1).max(120) });
+const createReviewTaskBody = reviewTarget.extend({ assigneeSubject: z.string().trim().min(1).max(255), dueOn: z.iso.date().optional() }).strict();
+const reviewTaskStatusBody = z.object({ status: z.enum(["pending", "in_review", "changes_requested", "signed_off"]) }).strict();
+const reviewCommentBody = reviewTarget.extend({ body: z.string().trim().min(1).max(2000), blocking: z.boolean().optional(), parentCommentId: z.string().uuid().optional() }).strict();
+const reviewCommentResolutionBody = z.object({ resolved: z.boolean() }).strict();
+const signoffRequirementsBody = z.object({ requirements: z.array(z.object({ roleKey: z.string().regex(/^[a-z][a-z0-9_-]{0,79}$/), requiredCount: z.number().int().min(1).max(20) }).strict()).max(20) }).strict();
+const signoffBody = z.object({ roleKey: z.string().regex(/^[a-z][a-z0-9_-]{0,79}$/), rationale: z.string().trim().min(1).max(2000) }).strict();
 const obligationParams = versionParams.extend({ obligationKey: z.enum(ANNEX_XI_OBLIGATIONS.map((item) => item.key) as [string, ...string[]]) });
 const obligationQuery = z.object({ documentId: z.string().uuid().optional() });
 const obligationUpdateBody = z.object({
@@ -558,12 +573,13 @@ export async function registerWorkspaceRoutes(
             listEvidenceDrafting(subject, organizationId, modelId, version.id),
           ]);
           const documentsWithReviewData = await Promise.all(documents.map(async (document) => {
-            const [audit, evidence, claims] = await Promise.all([
+            const [audit, evidence, claims, collaboration] = await Promise.all([
               listDocumentAuditEvents(subject, organizationId, modelId, version.id, document.id),
               listDocumentClaimEvidence(subject, organizationId, modelId, version.id, document.id),
               listDocumentClaims(subject, organizationId, modelId, version.id, document.id),
+              listReviewCollaboration(subject, organizationId, modelId, version.id, document.id),
             ]);
-            return { ...document, audit, evidence, claims, availableEvidence };
+            return { ...document, audit, evidence, claims, availableEvidence, collaboration };
           }));
           return { ...version, documents: documentsWithReviewData, obligations, evidenceDrafting };
         };
@@ -794,4 +810,48 @@ export async function registerWorkspaceRoutes(
       }
     },
   );
+
+  const collaborationBase = "/v1/workspaces/:organizationId/models/:modelId/versions/:modelVersionId";
+  app.get(`${collaborationBase}/review-collaboration`, { preHandler: authenticate }, async (request, reply) => {
+    const params = versionParams.safeParse(request.params); const query = reviewCollaborationQuery.safeParse(request.query);
+    if (!params.success || !query.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return await listReviewCollaboration(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, query.data.documentId); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+  app.post(`${collaborationBase}/documents/:documentId/review-tasks`, { preHandler: authenticate }, async (request, reply) => {
+    const params = documentParams.safeParse(request.params); const body = createReviewTaskBody.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return reply.code(201).send(await createReviewTask(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, params.data.documentId, body.data)); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+  app.patch(`${collaborationBase}/review-tasks/:taskId`, { preHandler: authenticate }, async (request, reply) => {
+    const params = versionParams.extend({ taskId: z.string().uuid() }).safeParse(request.params); const body = reviewTaskStatusBody.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return await updateReviewTaskStatus(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, params.data.taskId, body.data.status); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+  app.post(`${collaborationBase}/documents/:documentId/review-comments`, { preHandler: authenticate }, async (request, reply) => {
+    const params = documentParams.safeParse(request.params); const body = reviewCommentBody.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return reply.code(201).send(await addReviewComment(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, params.data.documentId, body.data)); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+  app.patch(`${collaborationBase}/review-comments/:commentId/resolution`, { preHandler: authenticate }, async (request, reply) => {
+    const params = versionParams.extend({ commentId: z.string().uuid() }).safeParse(request.params); const body = reviewCommentResolutionBody.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return await setReviewCommentResolved(request.principal!.subject, params.data.organizationId, params.data.commentId, body.data.resolved); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+  app.put(`${collaborationBase}/review-signoff-requirements`, { preHandler: authenticate }, async (request, reply) => {
+    const params = versionParams.safeParse(request.params); const body = signoffRequirementsBody.safeParse(request.body);
+    if (!params.success || !body.success || new Set(body.data.requirements.map((item) => item.roleKey)).size !== body.data.requirements.length) return reply.code(400).send({ error: "invalid_request" });
+    try { return await configureReviewSignoffs(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, body.data.requirements); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+  app.post(`${collaborationBase}/review-signoffs`, { preHandler: authenticate }, async (request, reply) => {
+    const params = versionParams.safeParse(request.params); const body = signoffBody.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return reply.code(201).send(await recordReviewSignoff(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, body.data.roleKey, body.data.rationale)); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
 }

@@ -18,12 +18,17 @@ import {
   organizationRetentionPolicies,
   organizations,
   workspaceObligations,
+  reviewTasks,
+  reviewComments,
+  reviewSignoffRequirements,
+  reviewSignoffs,
 } from "../../db/schema.js";
 import { ANNEX_XI_OBLIGATIONS, resolveObligationTransition, summarizeObligationBlockers, type AnnexXIObligationKey, type AnnexXIObligationStatus } from "./annex-xi-obligations.js";
 import { evidenceStorage, makeEvidenceStorageKey, validateEvidenceFile } from "./evidence-storage.js";
 import { buildDraftSections, extractEvidencePassages } from "./evidence-ingestion.js";
 import {
   resolveReviewTransition,
+  resolveReviewTaskTransition,
   WorkspaceAccessError,
 } from "./review-policy.js";
 export { WorkspaceAccessError } from "./review-policy.js";
@@ -1412,6 +1417,17 @@ export async function transitionDocumentReview(
         authorSubject: document.createdBySubject,
       });
 
+      if (action === "approve") {
+        const requirements = await tx.select({ id: reviewSignoffRequirements.id, roleKey: reviewSignoffRequirements.roleKey, requiredCount: reviewSignoffRequirements.requiredCount })
+          .from(reviewSignoffRequirements).where(and(eq(reviewSignoffRequirements.organizationId, organizationId), eq(reviewSignoffRequirements.modelId, modelId), eq(reviewSignoffRequirements.modelVersionId, modelVersionId)));
+        for (const requirement of requirements) {
+          const [count] = await tx.select({ value: sql<number>`count(*)::int` }).from(reviewSignoffs).where(and(eq(reviewSignoffs.requirementId, requirement.id), eq(reviewSignoffs.organizationId, organizationId)));
+          if ((count?.value ?? 0) < requirement.requiredCount) throw new WorkspaceAccessError(409, `signoff_quorum_missing:${requirement.roleKey}`);
+        }
+        const [openBlocker] = await tx.select({ id: reviewComments.id }).from(reviewComments).where(and(eq(reviewComments.organizationId, organizationId), eq(reviewComments.modelId, modelId), eq(reviewComments.modelVersionId, modelVersionId), eq(reviewComments.documentId, documentId), eq(reviewComments.blocking, true), eq(reviewComments.resolutionStatus, "open"))).limit(1);
+        if (openBlocker) throw new WorkspaceAccessError(409, "unresolved_blocking_review_comments");
+      }
+
       const [updated] = await tx
         .update(documentVersions)
         .set({ status: toStatus })
@@ -1438,6 +1454,126 @@ export async function transitionDocumentReview(
         ...(action === "submit_for_review" ? {} : { comment: normalizedComment! }),
       });
       return updated;
+    });
+  });
+}
+
+type ReviewTarget = { targetType: "obligation" | "claim" | "draft_section"; targetId: string };
+async function assertReviewTarget(tx: Parameters<Parameters<typeof withUserContext>[1]>[0], userSubject: string, organizationId: string, modelId: string, modelVersionId: string, documentId: string, target: ReviewTarget) {
+  if (target.targetType === "obligation") {
+    const [row] = await tx.select({ id: workspaceObligations.id }).from(workspaceObligations).where(and(eq(workspaceObligations.organizationId, organizationId), eq(workspaceObligations.modelId, modelId), eq(workspaceObligations.modelVersionId, modelVersionId), eq(workspaceObligations.id, target.targetId))).limit(1);
+    if (!row) throw new WorkspaceAccessError(404, "review_target_not_found");
+  } else if (target.targetType === "claim") {
+    const [row] = await tx.select({ claimId: documentClaims.claimId }).from(documentClaims).where(and(eq(documentClaims.organizationId, organizationId), eq(documentClaims.modelId, modelId), eq(documentClaims.modelVersionId, modelVersionId), eq(documentClaims.documentId, documentId), eq(documentClaims.claimId, target.targetId))).limit(1);
+    if (!row) throw new WorkspaceAccessError(404, "review_target_not_found");
+  } else {
+    const [row] = await tx.select({ id: evidenceDraftSections.id }).from(evidenceDraftSections).where(and(eq(evidenceDraftSections.organizationId, organizationId), eq(evidenceDraftSections.modelId, modelId), eq(evidenceDraftSections.modelVersionId, modelVersionId), eq(evidenceDraftSections.id, target.targetId))).limit(1);
+    if (!row) throw new WorkspaceAccessError(404, "review_target_not_found");
+  }
+}
+
+export async function listReviewCollaboration(userSubject: string, organizationId: string, modelId: string, modelVersionId: string, documentId: string) {
+  return withUserContext(userSubject, async (tx) => {
+    await assertModelAccess(tx, userSubject, organizationId, modelId);
+    const [document] = await tx.select({ id: documentVersions.id }).from(documentVersions).where(and(eq(documentVersions.id, documentId), eq(documentVersions.organizationId, organizationId), eq(documentVersions.modelId, modelId), eq(documentVersions.modelVersionId, modelVersionId))).limit(1);
+    if (!document) throw new WorkspaceAccessError(404, "document_not_found");
+    const scope = and(eq(reviewTasks.organizationId, organizationId), eq(reviewTasks.modelId, modelId), eq(reviewTasks.modelVersionId, modelVersionId));
+    const [tasks, comments, requirements, signoffs] = await Promise.all([
+      tx.select().from(reviewTasks).where(scope).orderBy(reviewTasks.dueOn),
+      tx.select().from(reviewComments).where(and(eq(reviewComments.organizationId, organizationId), eq(reviewComments.modelId, modelId), eq(reviewComments.modelVersionId, modelVersionId), eq(reviewComments.documentId, documentId))).orderBy(reviewComments.createdAt),
+      tx.select().from(reviewSignoffRequirements).where(and(eq(reviewSignoffRequirements.organizationId, organizationId), eq(reviewSignoffRequirements.modelId, modelId), eq(reviewSignoffRequirements.modelVersionId, modelVersionId))),
+      tx.select().from(reviewSignoffs).where(and(eq(reviewSignoffs.organizationId, organizationId), eq(reviewSignoffs.modelId, modelId), eq(reviewSignoffs.modelVersionId, modelVersionId))).orderBy(desc(reviewSignoffs.signedAt)),
+    ]);
+    return { currentSubject: userSubject, tasks, comments, requirements: requirements.map((item) => ({ ...item, signoffs: signoffs.filter((signoff) => signoff.requirementId === item.id) })), signoffHistory: signoffs };
+  });
+}
+
+export async function createReviewTask(userSubject: string, organizationId: string, modelId: string, modelVersionId: string, documentId: string, input: ReviewTarget & { assigneeSubject: string; dueOn?: string }) {
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+    requireEditor(membership.role);
+    return contextTx.transaction(async (tx) => {
+      const [version] = await tx.select({ id: modelVersions.id }).from(modelVersions).where(and(eq(modelVersions.id, modelVersionId), eq(modelVersions.organizationId, organizationId), eq(modelVersions.modelId, modelId))).limit(1);
+      if (!version) throw new WorkspaceAccessError(404, "model_version_not_found");
+      await assertReviewTarget(tx, userSubject, organizationId, modelId, modelVersionId, documentId, input);
+      const [assigned] = await tx.select({ userSubject: organizationMemberships.userSubject }).from(organizationMemberships).where(and(eq(organizationMemberships.organizationId, organizationId), eq(organizationMemberships.userSubject, input.assigneeSubject))).limit(1);
+      if (!assigned) throw new WorkspaceAccessError(404, "assignee_not_found");
+      const [task] = await tx.insert(reviewTasks).values({ organizationId, modelId, modelVersionId, targetType: input.targetType, targetId: input.targetId, assigneeSubject: input.assigneeSubject, dueOn: input.dueOn, createdBySubject: userSubject, updatedBySubject: userSubject }).returning();
+      await tx.insert(auditEvents).values({ organizationId, actorSubject: userSubject, action: "review.task_assigned", entityType: "review_task", entityId: task!.id, comment: JSON.stringify({ targetType: input.targetType, targetId: input.targetId, assignee: input.assigneeSubject, dueOn: input.dueOn ?? null }) });
+      return task;
+    });
+  });
+}
+
+export async function updateReviewTaskStatus(userSubject: string, organizationId: string, modelId: string, modelVersionId: string, taskId: string, status: "pending" | "in_review" | "changes_requested" | "signed_off") {
+  return withUserContext(userSubject, async (contextTx) => {
+    const [task] = await contextTx.select().from(reviewTasks).where(and(eq(reviewTasks.organizationId, organizationId), eq(reviewTasks.modelId, modelId), eq(reviewTasks.modelVersionId, modelVersionId), eq(reviewTasks.id, taskId))).limit(1).for("update");
+    if (!task) throw new WorkspaceAccessError(404, "review_task_not_found");
+    const membership = await getMembership(contextTx, userSubject, organizationId);
+    resolveReviewTaskTransition({ role: membership.role, actorSubject: userSubject, assigneeSubject: task.assigneeSubject, fromStatus: task.status as "pending" | "in_review" | "changes_requested" | "signed_off", toStatus: status });
+    const [updated] = await contextTx.update(reviewTasks).set({ status, updatedBySubject: userSubject, updatedAt: new Date() }).where(eq(reviewTasks.id, taskId)).returning();
+    await contextTx.insert(auditEvents).values({ organizationId, actorSubject: userSubject, action: "review.task_status_changed", entityType: "review_task", entityId: taskId, comment: JSON.stringify({ from: task.status, to: status }) });
+    return updated;
+  });
+}
+
+export async function addReviewComment(userSubject: string, organizationId: string, modelId: string, modelVersionId: string, documentId: string, input: ReviewTarget & { body: string; blocking?: boolean; parentCommentId?: string }) {
+  const body = input.body.trim();
+  if (!body || body.length > 2000) throw new WorkspaceAccessError(400, "review_comment_invalid");
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+    if (membership.role === "viewer") throw new WorkspaceAccessError(403, "insufficient_role");
+    return contextTx.transaction(async (tx) => {
+      await assertReviewTarget(tx, userSubject, organizationId, modelId, modelVersionId, documentId, input);
+      if (input.parentCommentId) {
+        const [parent] = await tx.select({ id: reviewComments.id, targetType: reviewComments.targetType, targetId: reviewComments.targetId }).from(reviewComments).where(and(eq(reviewComments.organizationId, organizationId), eq(reviewComments.modelId, modelId), eq(reviewComments.modelVersionId, modelVersionId), eq(reviewComments.documentId, documentId), eq(reviewComments.id, input.parentCommentId))).limit(1);
+        if (!parent || parent.targetType !== input.targetType || parent.targetId !== input.targetId) throw new WorkspaceAccessError(404, "review_comment_parent_not_found");
+      }
+      const [comment] = await tx.insert(reviewComments).values({ organizationId, modelId, modelVersionId, documentId, targetType: input.targetType, targetId: input.targetId, parentCommentId: input.parentCommentId, body, blocking: input.blocking ?? false, createdBySubject: userSubject }).returning();
+      await tx.insert(auditEvents).values({ organizationId, actorSubject: userSubject, action: "review.comment_added", entityType: "review_comment", entityId: comment!.id, comment: JSON.stringify({ targetType: input.targetType, targetId: input.targetId, blocking: input.blocking ?? false, parentCommentId: input.parentCommentId ?? null }) });
+      return comment;
+    });
+  });
+}
+
+export async function setReviewCommentResolved(userSubject: string, organizationId: string, commentId: string, resolved: boolean) {
+  return withUserContext(userSubject, async (tx) => {
+    const membership = await getMembership(tx, userSubject, organizationId);
+    if (membership.role !== "owner" && membership.role !== "reviewer") throw new WorkspaceAccessError(403, "reviewer_role_required");
+    const [comment] = await tx.select().from(reviewComments).where(and(eq(reviewComments.organizationId, organizationId), eq(reviewComments.id, commentId))).limit(1).for("update");
+    if (!comment) throw new WorkspaceAccessError(404, "review_comment_not_found");
+    const [updated] = await tx.update(reviewComments).set({ resolutionStatus: resolved ? "resolved" : "open", resolvedBySubject: resolved ? userSubject : null, resolvedAt: resolved ? new Date() : null }).where(eq(reviewComments.id, commentId)).returning();
+    await tx.insert(auditEvents).values({ organizationId, actorSubject: userSubject, action: resolved ? "review.comment_resolved" : "review.comment_reopened", entityType: "review_comment", entityId: commentId });
+    return updated;
+  });
+}
+
+export async function configureReviewSignoffs(userSubject: string, organizationId: string, modelId: string, modelVersionId: string, requirements: Array<{ roleKey: string; requiredCount: number }>) {
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+    if (membership.role !== "owner") throw new WorkspaceAccessError(403, "owner_role_required");
+    return contextTx.transaction(async (tx) => {
+      const [version] = await tx.select({ id: modelVersions.id }).from(modelVersions).where(and(eq(modelVersions.organizationId, organizationId), eq(modelVersions.modelId, modelId), eq(modelVersions.id, modelVersionId))).limit(1);
+      if (!version) throw new WorkspaceAccessError(404, "model_version_not_found");
+      const saved = requirements.length ? await tx.insert(reviewSignoffRequirements).values(requirements.map((item) => ({ organizationId, modelId, modelVersionId, roleKey: item.roleKey, requiredCount: item.requiredCount, configuredBySubject: userSubject }))).onConflictDoUpdate({ target: [reviewSignoffRequirements.organizationId, reviewSignoffRequirements.modelId, reviewSignoffRequirements.modelVersionId, reviewSignoffRequirements.roleKey], set: { requiredCount: sql`excluded.required_count`, configuredBySubject: userSubject, configuredAt: new Date() } }).returning() : [];
+      await tx.insert(auditEvents).values({ organizationId, actorSubject: userSubject, action: "review.signoff_requirements_configured", entityType: "model_version", entityId: modelVersionId, comment: `Configured ${requirements.length} sign-off role requirement(s).` });
+      return saved;
+    });
+  });
+}
+
+export async function recordReviewSignoff(userSubject: string, organizationId: string, modelId: string, modelVersionId: string, roleKey: string, rationale: string) {
+  const normalized = rationale.trim();
+  if (!normalized || normalized.length > 2000) throw new WorkspaceAccessError(400, "signoff_rationale_required");
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+    if (membership.role !== "owner" && membership.role !== "reviewer") throw new WorkspaceAccessError(403, "reviewer_role_required");
+    return contextTx.transaction(async (tx) => {
+      const [requirement] = await tx.select().from(reviewSignoffRequirements).where(and(eq(reviewSignoffRequirements.organizationId, organizationId), eq(reviewSignoffRequirements.modelId, modelId), eq(reviewSignoffRequirements.modelVersionId, modelVersionId), eq(reviewSignoffRequirements.roleKey, roleKey))).limit(1);
+      if (!requirement) throw new WorkspaceAccessError(404, "signoff_requirement_not_found");
+      const [signoff] = await tx.insert(reviewSignoffs).values({ organizationId, modelId, modelVersionId, requirementId: requirement.id, roleKey, actorSubject: userSubject, rationale: normalized }).returning();
+      await tx.insert(auditEvents).values({ organizationId, actorSubject: userSubject, action: "review.signoff_recorded", entityType: "review_signoff", entityId: signoff!.id, comment: normalized });
+      return signoff;
     });
   });
 }

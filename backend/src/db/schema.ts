@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   foreignKey,
+  boolean,
   date,
   integer,
   jsonb,
@@ -232,6 +233,28 @@ export const evidenceDraftSectionSources = pgTable("evidence_draft_section_sourc
     name: "evidence_draft_section_sources_fact_fk",
   }).onDelete("cascade"),
 ]);
+
+export const reviewTasks = pgTable("review_tasks", {
+  id: uuid("id").defaultRandom().primaryKey(), organizationId: uuid("organization_id").notNull(), modelId: uuid("model_id").notNull(), modelVersionId: uuid("model_version_id").notNull(),
+  targetType: varchar("target_type", { length: 20 }).notNull(), targetId: varchar("target_id", { length: 120 }).notNull(), assigneeSubject: varchar("assignee_subject", { length: 255 }).notNull(), dueOn: date("due_on", { mode: "string" }),
+  status: varchar("status", { length: 24 }).notNull().default("pending"), createdBySubject: varchar("created_by_subject", { length: 255 }).notNull(), updatedBySubject: varchar("updated_by_subject", { length: 255 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(), updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const reviewComments = pgTable("review_comments", {
+  id: uuid("id").defaultRandom().primaryKey(), organizationId: uuid("organization_id").notNull(), modelId: uuid("model_id").notNull(), modelVersionId: uuid("model_version_id").notNull(), documentId: uuid("document_id").notNull(),
+  targetType: varchar("target_type", { length: 20 }).notNull(), targetId: varchar("target_id", { length: 120 }).notNull(), parentCommentId: uuid("parent_comment_id"), body: varchar("body", { length: 2000 }).notNull(), blocking: boolean("blocking").notNull().default(false),
+  createdBySubject: varchar("created_by_subject", { length: 255 }).notNull(), createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(), resolutionStatus: varchar("resolution_status", { length: 12 }).notNull().default("open"),
+  resolvedBySubject: varchar("resolved_by_subject", { length: 255 }), resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+});
+
+export const reviewSignoffRequirements = pgTable("review_signoff_requirements", {
+  id: uuid("id").defaultRandom().primaryKey(), organizationId: uuid("organization_id").notNull(), modelId: uuid("model_id").notNull(), modelVersionId: uuid("model_version_id").notNull(), roleKey: varchar("role_key", { length: 80 }).notNull(), requiredCount: integer("required_count").notNull().default(1), configuredBySubject: varchar("configured_by_subject", { length: 255 }).notNull(), configuredAt: timestamp("configured_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const reviewSignoffs = pgTable("review_signoffs", {
+  id: uuid("id").defaultRandom().primaryKey(), organizationId: uuid("organization_id").notNull(), modelId: uuid("model_id").notNull(), modelVersionId: uuid("model_version_id").notNull(), requirementId: uuid("requirement_id").notNull(), roleKey: varchar("role_key", { length: 80 }).notNull(), actorSubject: varchar("actor_subject", { length: 255 }).notNull(), rationale: varchar("rationale", { length: 2000 }).notNull(), signedAt: timestamp("signed_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 export const organizationRetentionPolicies = pgTable(
   "organization_retention_policies",

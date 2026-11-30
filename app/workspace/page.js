@@ -26,6 +26,7 @@ import { ReviewPackageDownload } from "./review-package-download";
 import { buildReviewPackageData } from "./review-package-data";
 import { AnnexXIWorkboard } from "./annex-xi-workboard";
 import { EvidenceDrafting } from "./evidence-drafting";
+import ReviewCollaboration from "./review-collaboration";
 
 export const dynamic = "force-dynamic";
 
@@ -218,6 +219,7 @@ export default async function WorkspacePage({ searchParams }) {
                                                 canReview={canReview}
                                               />
                                               <ReviewPackageDownload packageData={reviewPackageData} />
+                                              <ReviewCollaboration organizationId={workspace.id} modelId={model.id} versionId={version.id} documentId={document.id} collaboration={document.collaboration} members={workspace.members} role={workspace.role} />
                                               <p className="mt-2">Created {new Date(document.createdAt).toLocaleString()}</p>
                                               {canSubmit && (
                                                 <form action={transitionDocumentAction.bind(null, workspace.id, model.id, version.id, document.id, "submit_for_review")} className="mt-3">
