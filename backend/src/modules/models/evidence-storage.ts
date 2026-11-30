@@ -2,6 +2,15 @@ import { createHash } from "node:crypto";
 import { chmod, lstat, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Readable } from "node:stream";
+import {
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  ListObjectVersionsCommand,
+  PutObjectCommand,
+  S3Client,
+  type S3ClientConfig,
+} from "@aws-sdk/client-s3";
 
 export const MAX_EVIDENCE_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -21,6 +30,14 @@ export interface EvidenceStorageDriver {
   get(storageKey: string): Promise<Buffer>;
   delete(storageKey: string): Promise<void>;
 }
+
+export type EvidenceStorageEnvironment = {
+  NODE_ENV?: string;
+  EVIDENCE_STORAGE_DRIVER?: string;
+  EVIDENCE_STORAGE_ROOT?: string;
+  EVIDENCE_S3_BUCKET?: string;
+  AWS_REGION?: string;
+};
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const STORAGE_KEY = new RegExp(`^${UUID}/${UUID}/${UUID}$`);
@@ -136,7 +153,11 @@ export class LocalEvidenceStorageDriver implements EvidenceStorageDriver {
     const paths = await this.pathFor(storageKey);
     const actualParent = await realpath(paths.parent);
     if (relative(paths.root, actualParent).startsWith(`..${sep}`)) throw new Error("invalid_storage_path");
-    const file = await lstat(paths.target);
+    const file = await lstat(paths.target).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!file) return;
     if (!file.isFile() || file.isSymbolicLink()) throw new Error("invalid_storage_target");
     await unlink(paths.target);
   }
@@ -182,6 +203,92 @@ export class S3CompatibleEvidenceStorageDriver implements EvidenceStorageDriver 
   }
 }
 
-export const evidenceStorage: EvidenceStorageDriver = new LocalEvidenceStorageDriver(
-  process.env.EVIDENCE_STORAGE_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../../.data/evidence"),
-);
+/** AWS S3 implementation. Objects stay private; only tenant-prefixed UUID keys are accepted. */
+export class S3EvidenceStorageDriver implements EvidenceStorageDriver {
+  constructor(private readonly client: Pick<S3Client, "send">, private readonly bucket: string) {
+    if (!bucket.trim()) throw new Error("evidence_bucket_required");
+  }
+
+  async put(storageKey: string, bytes: Buffer, mimeType: EvidenceMimeType) {
+    assertStorageKey(storageKey);
+    await this.client.send(new PutObjectCommand({
+      Bucket: this.bucket,
+      Key: storageKey,
+      Body: Readable.from([bytes]),
+      ContentType: mimeType,
+      ContentLength: bytes.length,
+      ServerSideEncryption: "AES256",
+    }));
+  }
+
+  async get(storageKey: string) {
+    assertStorageKey(storageKey);
+    const result = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: storageKey }));
+    if (!result.Body) throw new Error("storage_object_missing");
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of result.Body as AsyncIterable<Uint8Array>) {
+      size += chunk.byteLength;
+      if (size > MAX_EVIDENCE_FILE_BYTES) throw new Error("storage_object_too_large");
+      chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+  }
+
+  async delete(storageKey: string) {
+    assertStorageKey(storageKey);
+    let KeyMarker: string | undefined;
+    let VersionIdMarker: string | undefined;
+    let truncated: boolean;
+    do {
+      const result = await this.client.send(new ListObjectVersionsCommand({
+        Bucket: this.bucket, Prefix: storageKey, KeyMarker, VersionIdMarker,
+      }));
+      const objects = [...(result.Versions ?? []), ...(result.DeleteMarkers ?? [])]
+        .filter((version) => version.Key === storageKey)
+        .map((version) => ({ Key: version.Key!, ...(version.VersionId ? { VersionId: version.VersionId } : {}) }));
+      if (objects.length) {
+        const deleted = await this.client.send(new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: objects, Quiet: true } }));
+        if (deleted.Errors?.length) throw new Error("evidence_object_version_delete_failed");
+      }
+      truncated = Boolean(result.IsTruncated);
+      KeyMarker = result.NextKeyMarker;
+      VersionIdMarker = result.NextVersionIdMarker;
+      if (truncated && !KeyMarker && !VersionIdMarker) throw new Error("evidence_object_version_listing_incomplete");
+    } while (truncated);
+  }
+}
+
+function assertStorageKey(storageKey: string) {
+  if (!STORAGE_KEY.test(storageKey)) throw new Error("invalid_storage_key");
+}
+
+export function validateEvidenceStorageEnvironment(env: EvidenceStorageEnvironment) {
+  const driver = env.EVIDENCE_STORAGE_DRIVER?.trim().toLowerCase() || "local";
+  const region = env.AWS_REGION?.trim() || "";
+  const bucket = env.EVIDENCE_S3_BUCKET?.trim() || "";
+  if (driver !== "local" && driver !== "s3") throw new Error("invalid_evidence_storage_driver");
+  if (env.NODE_ENV === "production" && driver !== "s3") throw new Error("production_requires_s3_storage");
+  if (driver === "s3" && !bucket) throw new Error("EVIDENCE_S3_BUCKET is required when EVIDENCE_STORAGE_DRIVER=s3");
+  if (driver === "s3" && !region) throw new Error("AWS_REGION is required when EVIDENCE_STORAGE_DRIVER=s3");
+  if (env.NODE_ENV === "production" && driver === "s3" && region !== "ap-south-1") throw new Error("production_aws_region_must_be_ap_south_1");
+  return { driver, bucket, region } as const;
+}
+
+export function createEvidenceStorageDriver(
+  env: EvidenceStorageEnvironment = process.env,
+  s3ClientConfig?: S3ClientConfig,
+): EvidenceStorageDriver {
+  const config = validateEvidenceStorageEnvironment(env);
+  if (config.driver === "local") {
+    return new LocalEvidenceStorageDriver(env.EVIDENCE_STORAGE_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../../.data/evidence"));
+  }
+  return new S3EvidenceStorageDriver(new S3Client({ ...s3ClientConfig, region: config.region }), config.bucket);
+}
+
+let configuredDriver: EvidenceStorageDriver | undefined;
+export const evidenceStorage: EvidenceStorageDriver = {
+  put: (...args) => (configuredDriver ??= createEvidenceStorageDriver()).put(...args),
+  get: (...args) => (configuredDriver ??= createEvidenceStorageDriver()).get(...args),
+  delete: (...args) => (configuredDriver ??= createEvidenceStorageDriver()).delete(...args),
+};

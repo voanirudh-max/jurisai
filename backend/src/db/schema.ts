@@ -151,6 +151,8 @@ export const evidenceFiles = pgTable(
     uploadedAt: timestamp("uploaded_at", { withTimezone: true }).defaultNow().notNull(),
     deletedBySubject: varchar("deleted_by_subject", { length: 255 }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    purgedBySubject: varchar("purged_by_subject", { length: 255 }),
+    purgedAt: timestamp("purged_at", { withTimezone: true }),
   },
   (table) => [
     unique("evidence_files_scope_id_unique").on(table.organizationId, table.modelId, table.modelVersionId, table.evidenceId, table.id),
@@ -161,6 +163,16 @@ export const evidenceFiles = pgTable(
       name: "evidence_files_evidence_fk",
     }).onDelete("cascade"),
   ],
+);
+
+export const organizationRetentionPolicies = pgTable(
+  "organization_retention_policies",
+  {
+    organizationId: uuid("organization_id").primaryKey().references(() => organizations.id, { onDelete: "cascade" }),
+    evidenceRetentionDays: integer("evidence_retention_days").notNull().default(30),
+    updatedBySubject: varchar("updated_by_subject", { length: 255 }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
 );
 
 export const documentClaims = pgTable(

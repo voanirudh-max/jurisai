@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import { Pool } from "pg";
+import { serializeSafeError } from "../src/logging.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -21,7 +22,7 @@ try {
   await pool.query(sql);
   console.info("Tenant isolation checks passed. All fixture data was rolled back.");
 } catch (error) {
-  console.error("Tenant isolation check failed:", error instanceof Error ? error.message : "Unknown error");
+  console.error("Tenant isolation check failed:", serializeSafeError(error));
   process.exitCode = 1;
 } finally {
   await pool.end();

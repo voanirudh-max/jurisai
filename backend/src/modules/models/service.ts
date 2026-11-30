@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { withUserContext } from "../../db/index.js";
 import {
   auditEvents,
@@ -12,6 +12,7 @@ import {
   modelVersions,
   models,
   organizationMemberships,
+  organizationRetentionPolicies,
   organizations,
   workspaceObligations,
 } from "../../db/schema.js";
@@ -769,52 +770,118 @@ export async function deleteEvidenceFile(
   evidenceId: string,
   fileId: string,
 ) {
-  const rollback = { removed: undefined as { key: string; bytes: Buffer; mimeType: import("./evidence-storage.js").EvidenceMimeType } | undefined };
-  try {
-    const result = await withUserContext(userSubject, async (contextTx) => {
-      const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
-      requireEditor(membership.role);
-      return contextTx.transaction(async (tx) => {
-        const [file] = await tx.select({
-          id: evidenceFiles.id,
-          fileName: evidenceFiles.fileName,
-          mimeType: evidenceFiles.mimeType,
-          sha256: evidenceFiles.sha256,
-          storageKey: evidenceFiles.storageKey,
-        }).from(evidenceFiles).where(and(
-          eq(evidenceFiles.id, fileId),
-          eq(evidenceFiles.evidenceId, evidenceId),
-          eq(evidenceFiles.organizationId, organizationId),
-          eq(evidenceFiles.modelId, modelId),
-          eq(evidenceFiles.modelVersionId, modelVersionId),
-          isNull(evidenceFiles.deletedAt),
-        )).limit(1).for("update");
-        if (!file) throw new WorkspaceAccessError(404, "evidence_file_not_found");
-        const bytes = await evidenceStorage.get(file.storageKey);
-        if (createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new WorkspaceAccessError(503, "evidence_file_integrity_check_failed");
-        await evidenceStorage.delete(file.storageKey);
-        rollback.removed = { key: file.storageKey, bytes, mimeType: file.mimeType as import("./evidence-storage.js").EvidenceMimeType };
-        const now = new Date();
-        await tx.update(evidenceFiles).set({ deletedBySubject: userSubject, deletedAt: now }).where(and(
-          eq(evidenceFiles.id, fileId), eq(evidenceFiles.organizationId, organizationId), isNull(evidenceFiles.deletedAt),
-        ));
-        await tx.insert(auditEvents).values({
-          organizationId,
-          actorSubject: userSubject,
-          action: "evidence.file_deleted",
-          entityType: "evidence_file",
-          entityId: fileId,
-          comment: JSON.stringify({ evidenceId, fileName: file.fileName, mimeType: file.mimeType, sha256: file.sha256 }),
-        });
-        return { id: fileId, deletedAt: now };
-      });
+  return withUserContext(userSubject, async (tx) => {
+    const membership = await assertModelAccess(tx, userSubject, organizationId, modelId);
+    requireEditor(membership.role);
+    const [file] = await tx.select({ id: evidenceFiles.id, fileName: evidenceFiles.fileName, mimeType: evidenceFiles.mimeType, sha256: evidenceFiles.sha256 })
+      .from(evidenceFiles).where(and(
+        eq(evidenceFiles.id, fileId), eq(evidenceFiles.evidenceId, evidenceId),
+        eq(evidenceFiles.organizationId, organizationId), eq(evidenceFiles.modelId, modelId),
+        eq(evidenceFiles.modelVersionId, modelVersionId), isNull(evidenceFiles.deletedAt),
+      )).limit(1).for("update");
+    if (!file) throw new WorkspaceAccessError(404, "evidence_file_not_found");
+    const now = new Date();
+    const [policy] = await tx.select({ evidenceRetentionDays: organizationRetentionPolicies.evidenceRetentionDays })
+      .from(organizationRetentionPolicies).where(eq(organizationRetentionPolicies.organizationId, organizationId)).limit(1);
+    const evidenceRetentionDays = policy?.evidenceRetentionDays ?? DEFAULT_EVIDENCE_RETENTION_DAYS;
+    const purgeAfter = new Date(now.getTime() + evidenceRetentionDays * 24 * 60 * 60 * 1000);
+    await tx.update(evidenceFiles).set({ deletedBySubject: userSubject, deletedAt: now }).where(and(
+      eq(evidenceFiles.id, fileId), eq(evidenceFiles.organizationId, organizationId), isNull(evidenceFiles.deletedAt),
+    ));
+    await tx.insert(auditEvents).values({
+      organizationId, actorSubject: userSubject, action: "evidence.file_deleted",
+      entityType: "evidence_file", entityId: fileId,
+      comment: JSON.stringify({ evidenceId, fileName: file.fileName, mimeType: file.mimeType, sha256: file.sha256 }),
     });
-    rollback.removed = undefined;
-    return result;
-  } catch (error) {
-    if (rollback.removed) await evidenceStorage.put(rollback.removed.key, rollback.removed.bytes, rollback.removed.mimeType, true).catch(() => undefined);
-    throw error;
+    return { id: fileId, deletedAt: now, purgeAfter };
+  });
+}
+
+const DEFAULT_EVIDENCE_RETENTION_DAYS = 30;
+
+export async function getOrganizationRetention(userSubject: string, organizationId: string) {
+  return withUserContext(userSubject, async (tx) => {
+    await getMembership(tx, userSubject, organizationId);
+    const [policy] = await tx.select({ evidenceRetentionDays: organizationRetentionPolicies.evidenceRetentionDays, updatedAt: organizationRetentionPolicies.updatedAt })
+      .from(organizationRetentionPolicies).where(eq(organizationRetentionPolicies.organizationId, organizationId)).limit(1);
+    return { organizationId, evidenceRetentionDays: policy?.evidenceRetentionDays ?? DEFAULT_EVIDENCE_RETENTION_DAYS, updatedAt: policy?.updatedAt ?? null };
+  });
+}
+
+export async function listDeletedEvidenceFiles(userSubject: string, organizationId: string) {
+  return withUserContext(userSubject, async (tx) => {
+    const membership = await getMembership(tx, userSubject, organizationId);
+    if (membership.role !== "owner") throw new WorkspaceAccessError(403, "insufficient_role");
+    const [policy] = await tx.select({ evidenceRetentionDays: organizationRetentionPolicies.evidenceRetentionDays })
+      .from(organizationRetentionPolicies).where(eq(organizationRetentionPolicies.organizationId, organizationId)).limit(1);
+    const retentionDays = policy?.evidenceRetentionDays ?? DEFAULT_EVIDENCE_RETENTION_DAYS;
+    const rows = await tx.select({
+      id: evidenceFiles.id, evidenceId: evidenceFiles.evidenceId, fileName: evidenceFiles.fileName,
+      mimeType: evidenceFiles.mimeType, byteSize: evidenceFiles.byteSize, sha256: evidenceFiles.sha256,
+      uploadedAt: evidenceFiles.uploadedAt, deletedAt: evidenceFiles.deletedAt,
+    }).from(evidenceFiles).where(and(
+      eq(evidenceFiles.organizationId, organizationId), isNull(evidenceFiles.purgedAt),
+      isNotNull(evidenceFiles.deletedAt),
+    )).orderBy(desc(evidenceFiles.deletedAt));
+    return rows.map((row) => ({
+      ...row,
+      purgeAfter: row.deletedAt ? new Date(row.deletedAt.getTime() + retentionDays * 24 * 60 * 60 * 1000) : null,
+    }));
+  });
+}
+
+export async function updateOrganizationRetention(userSubject: string, organizationId: string, evidenceRetentionDays: number) {
+  if (!Number.isInteger(evidenceRetentionDays) || evidenceRetentionDays < 1 || evidenceRetentionDays > 3650) {
+    throw new WorkspaceAccessError(400, "invalid_evidence_retention_days");
   }
+  return withUserContext(userSubject, async (tx) => {
+    const membership = await getMembership(tx, userSubject, organizationId);
+    if (membership.role !== "owner") throw new WorkspaceAccessError(403, "insufficient_role");
+    const now = new Date();
+    await tx.insert(organizationRetentionPolicies).values({ organizationId, evidenceRetentionDays, updatedBySubject: userSubject, updatedAt: now })
+      .onConflictDoUpdate({
+        target: organizationRetentionPolicies.organizationId,
+        set: { evidenceRetentionDays, updatedBySubject: userSubject, updatedAt: now },
+      });
+    await tx.insert(auditEvents).values({
+      organizationId, actorSubject: userSubject, action: "organization.retention_updated",
+      entityType: "organization_retention_policy", entityId: organizationId,
+      comment: JSON.stringify({ evidenceRetentionDays }),
+    });
+    return { organizationId, evidenceRetentionDays, updatedAt: now };
+  });
+}
+
+export async function purgeEvidenceFile(userSubject: string, organizationId: string, fileId: string, purgeTime = new Date()) {
+  return withUserContext(userSubject, async (tx) => {
+    const membership = await getMembership(tx, userSubject, organizationId);
+    if (membership.role !== "owner") throw new WorkspaceAccessError(403, "insufficient_role");
+    const [file] = await tx.select({ id: evidenceFiles.id, storageKey: evidenceFiles.storageKey, deletedAt: evidenceFiles.deletedAt, purgedAt: evidenceFiles.purgedAt })
+      .from(evidenceFiles).where(and(eq(evidenceFiles.id, fileId), eq(evidenceFiles.organizationId, organizationId))).limit(1).for("update");
+    if (!file) throw new WorkspaceAccessError(404, "evidence_file_not_found");
+    if (!file.deletedAt) throw new WorkspaceAccessError(409, "evidence_file_must_be_deleted_before_purge");
+    if (file.purgedAt) return { id: fileId, purgedAt: file.purgedAt, alreadyPurged: true };
+    const [policy] = await tx.select({ evidenceRetentionDays: organizationRetentionPolicies.evidenceRetentionDays })
+      .from(organizationRetentionPolicies).where(eq(organizationRetentionPolicies.organizationId, organizationId)).limit(1);
+    const retentionDays = policy?.evidenceRetentionDays ?? DEFAULT_EVIDENCE_RETENTION_DAYS;
+    const purgeAfter = new Date(file.deletedAt.getTime() + retentionDays * 24 * 60 * 60 * 1000);
+    if (purgeTime < purgeAfter) throw new WorkspaceAccessError(409, "evidence_file_retention_grace_period_active");
+
+    // DeleteObject is idempotent; keeping the tombstone makes retries safe if the DB commit is interrupted.
+    try {
+      await evidenceStorage.delete(file.storageKey);
+    } catch {
+      throw new WorkspaceAccessError(503, "evidence_file_purge_unavailable");
+    }
+    await tx.update(evidenceFiles).set({ purgedBySubject: userSubject, purgedAt: purgeTime }).where(and(
+      eq(evidenceFiles.id, fileId), eq(evidenceFiles.organizationId, organizationId), isNull(evidenceFiles.purgedAt),
+    ));
+    await tx.insert(auditEvents).values({
+      organizationId, actorSubject: userSubject, action: "evidence.file_purged",
+      entityType: "evidence_file", entityId: fileId,
+    });
+    return { id: fileId, purgedAt: purgeTime, alreadyPurged: false };
+  });
 }
 
 export async function listDocumentClaimEvidence(

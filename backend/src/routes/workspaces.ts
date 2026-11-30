@@ -27,6 +27,10 @@ import {
   uploadEvidenceFile,
   downloadEvidenceFile,
   deleteEvidenceFile,
+  getOrganizationRetention,
+  listDeletedEvidenceFiles,
+  updateOrganizationRetention,
+  purgeEvidenceFile,
 } from "../modules/models/service.js";
 import { ANNEX_XI_OBLIGATIONS, type AnnexXIObligationKey } from "../modules/models/annex-xi-obligations.js";
 import {
@@ -56,6 +60,8 @@ const createModelBody = z
   })
   .strict();
 const organizationParams = z.object({ organizationId: z.string().uuid() });
+const purgeEvidenceParams = organizationParams.extend({ fileId: z.string().uuid() });
+const retentionBody = z.object({ evidenceRetentionDays: z.number().int().min(1).max(3650) }).strict();
 const invitationParams = organizationParams.extend({ invitationId: z.string().uuid() });
 const modelParams = z.object({
   organizationId: z.string().uuid(),
@@ -139,6 +145,32 @@ const MAX_GENERATION_METADATA_BYTES = 8 * 1024;
 export async function registerWorkspaceRoutes(
   app: FastifyInstance,
 ): Promise<void> {
+  app.get("/v1/workspaces/:organizationId/retention", { preHandler: authenticate }, async (request, reply) => {
+    const params = organizationParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return await getOrganizationRetention(request.principal!.subject, params.data.organizationId); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+  app.put("/v1/workspaces/:organizationId/retention", { preHandler: authenticate }, async (request, reply) => {
+    const params = organizationParams.safeParse(request.params);
+    const body = retentionBody.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return await updateOrganizationRetention(request.principal!.subject, params.data.organizationId, body.data.evidenceRetentionDays); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+  app.get("/v1/workspaces/:organizationId/evidence-files/deleted", { preHandler: authenticate }, async (request, reply) => {
+    const params = organizationParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return await listDeletedEvidenceFiles(request.principal!.subject, params.data.organizationId); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+  app.post("/v1/workspaces/:organizationId/evidence-files/:fileId/purge", { preHandler: authenticate }, async (request, reply) => {
+    const params = purgeEvidenceParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return await purgeEvidenceFile(request.principal!.subject, params.data.organizationId, params.data.fileId); }
+    catch (error) { if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message }); throw error; }
+  });
+
   const evidenceFileBase = "/v1/workspaces/:organizationId/models/:modelId/versions/:modelVersionId/evidence/:evidenceId/files";
   app.post(evidenceFileBase, { preHandler: authenticate, bodyLimit: 11 * 1024 * 1024 }, async (request, reply) => {
     const params = evidenceParams.safeParse(request.params);
