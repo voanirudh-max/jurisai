@@ -4,11 +4,11 @@ import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
-import { isCognitoConfigured } from "@/auth";
+import { isAuthConfigured } from "@/auth";
 import { backendRequest } from "@/lib/backend/api";
 
 export async function createWorkspaceAction(formData) {
-  if (!isCognitoConfigured()) redirect("/login");
+  if (!isAuthConfigured()) redirect("/login");
   const name = String(formData.get("name") ?? "").trim();
   if (!name || name.length > 160) {
     redirect("/workspace?error=Workspace%20name%20must%20be%201-160%20characters.");

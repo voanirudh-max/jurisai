@@ -1,9 +1,16 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { isCognitoConfigured, signOut } from "@/auth";
+import { isAuthConfigured, isLocalDevAuthEnabled, signOut, signIn } from "@/auth";
 
 export async function signOutAction() {
-  if (!isCognitoConfigured()) redirect("/login");
+  if (!isAuthConfigured()) redirect("/login");
   await signOut({ redirectTo: "/" });
+}
+
+export async function switchLocalPersonaAction(formData) {
+  if (!isLocalDevAuthEnabled()) redirect("/workspace");
+  const role = String(formData.get("role") ?? "");
+  if (!["owner", "editor", "reviewer", "viewer"].includes(role)) redirect("/workspace?error=Invalid%20local%20persona.");
+  await signIn("local-dev", { role, redirectTo: "/workspace" });
 }

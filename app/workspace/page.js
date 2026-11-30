@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { auth, isCognitoConfigured } from "@/auth";
-import { signOutAction } from "@/app/login/actions";
+import { auth, isAuthConfigured, isLocalDevAuthEnabled } from "@/auth";
+import { signOutAction, switchLocalPersonaAction } from "@/app/login/actions";
 import { backendRequest } from "@/lib/backend/api";
 import {
   createModelAction,
@@ -27,7 +27,7 @@ import { AnnexXIWorkboard } from "./annex-xi-workboard";
 export const dynamic = "force-dynamic";
 
 export default async function WorkspacePage({ searchParams }) {
-  if (!isCognitoConfigured()) redirect("/login?message=Sign-in%20setup%20is%20not%20finished.");
+  if (!isAuthConfigured()) redirect("/login?message=Sign-in%20setup%20is%20not%20finished.");
   const session = await auth();
   if (!session?.user) redirect("/login?message=Sign%20in%20to%20open%20your%20workspace.");
   const params = await searchParams;
@@ -95,6 +95,15 @@ export default async function WorkspacePage({ searchParams }) {
           <p className="text-xs uppercase tracking-[0.1em] text-dim">Signed in as</p>
           <p className="mt-1 text-sm font-medium">{session.user.email ?? session.user.name ?? "JurisAI user"}</p>
           <p className="mt-3 text-sm leading-6 text-muted">Workspace records are managed by the JurisAI API and stored in its PostgreSQL database.</p>
+          {isLocalDevAuthEnabled() && <form action={switchLocalPersonaAction} className="mt-4 flex flex-wrap items-end gap-2">
+            <label className="text-xs text-muted">Local persona
+              <select name="role" defaultValue={session.user.devRole ?? "owner"} className="mt-1 block rounded border border-hairline bg-bg px-2 py-1.5 text-sm text-ink">
+                <option value="owner">Owner</option><option value="editor">Editor</option><option value="reviewer">Reviewer</option><option value="viewer">Viewer</option>
+              </select>
+            </label>
+            <button className="rounded border border-hairline px-3 py-1.5 text-xs font-medium">Switch persona</button>
+            <span className="text-[11px] text-dim">Local-only seeded account</span>
+          </form>}
         </section>
 
         {params?.error && <p role="alert" className="mt-5 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{params.error}</p>}

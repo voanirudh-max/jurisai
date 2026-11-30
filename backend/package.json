@@ -8,8 +8,9 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "db:migrate": "tsx src/db/migrate.ts",
+    "seed:dev": "tsx src/dev/seed-local-dev.ts",
     "db:check-rls": "tsx scripts/check-tenant-rls.ts",
-    "test": "tsx --test src/modules/models/*.test.ts"
+    "test": "tsx --test src/auth/*.test.ts src/modules/models/*.test.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.1.0",

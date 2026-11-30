@@ -1,5 +1,9 @@
 import { CognitoJwtVerifier } from "aws-jwt-verify";
+import { eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { withUserContext } from "../db/index.js";
+import { organizationMemberships } from "../db/schema.js";
+import { localDevAuthEnabled, validLocalDevSecret } from "./local-dev.js";
 
 const userPoolId = process.env.COGNITO_USER_POOL_ID;
 const clientId = process.env.COGNITO_CLIENT_ID;
@@ -21,6 +25,10 @@ export async function authenticateWithVerifiedEmail(
   request: FastifyRequest,
   reply: FastifyReply,
 ): Promise<void> {
+  if (localDevAuthEnabled()) {
+    reply.code(403).send({ error: "verified_email_requires_cognito" });
+    return;
+  }
   await authenticate(request, reply);
   if (reply.sent || !request.principal) return;
   if (!identityVerifier) {
@@ -46,6 +54,28 @@ export async function authenticateWithVerifiedEmail(
 }
 
 export async function authenticate(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  if (localDevAuthEnabled()) {
+    const localAddress = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.ip);
+    const secret = request.headers["x-jurisai-local-dev-secret"];
+    const subject = request.headers["x-jurisai-local-dev-subject"];
+    if (!localAddress || typeof secret !== "string" || !validLocalDevSecret(secret) || typeof subject !== "string" || !/^local-dev-(owner|editor|reviewer|viewer)$/.test(subject)) {
+      reply.code(401).send({ error: "local_development_authentication_required" });
+      return;
+    }
+    try {
+      const membership = await withUserContext(subject, (tx) => tx.select({ subject: organizationMemberships.userSubject })
+        .from(organizationMemberships).where(eq(organizationMemberships.userSubject, subject)).limit(1));
+      if (!membership.length) {
+        reply.code(401).send({ error: "local_development_user_not_seeded" });
+        return;
+      }
+      request.principal = { subject };
+      return;
+    } catch {
+      reply.code(503).send({ error: "local_development_auth_unavailable" });
+      return;
+    }
+  }
   if (!verifier) {
     reply.code(503).send({ error: "identity_provider_not_configured" });
     return;

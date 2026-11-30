@@ -1,18 +1,24 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { auth, isCognitoConfigured, signIn } from "@/auth";
+import { auth, isAuthConfigured, isLocalDevAuthEnabled, signIn } from "@/auth";
 
 const signInAction = async (formData) => {
   "use server";
   const requestedReturnTo = String(formData.get("returnTo") ?? "");
   const redirectTo = requestedReturnTo === "/workspace/invitations/accept" ? requestedReturnTo : "/workspace";
+  if (isLocalDevAuthEnabled()) {
+    const role = String(formData.get("role") ?? "owner");
+    if (!["owner", "editor", "reviewer", "viewer"].includes(role)) redirect("/login?error=Choose%20a%20valid%20local%20persona.");
+    await signIn("local-dev", { role, redirectTo: "/workspace" });
+  }
   await signIn("cognito", { redirectTo });
 };
 
 export default async function LoginPage({ searchParams }) {
   const params = await searchParams;
   const returnTo = params?.returnTo === "/workspace/invitations/accept" ? params.returnTo : "/workspace";
-  const configured = isCognitoConfigured();
+  const configured = isAuthConfigured();
+  const localDev = isLocalDevAuthEnabled();
   if (configured) {
     const session = await auth();
     if (session?.user) redirect(returnTo);
@@ -29,9 +35,20 @@ export default async function LoginPage({ searchParams }) {
         {configured ? (
           <form action={signInAction} className="mt-8 max-w-md rounded-lg border border-hairline bg-surface p-5 sm:p-7">
             <input type="hidden" name="returnTo" value={returnTo} />
-            <h2 className="font-serif text-xl">Continue securely</h2>
-            <p className="mt-2 text-sm leading-6 text-muted">You’ll continue to the secure sign-in page.</p>
-            <button className="mt-6 w-full rounded-md bg-accent px-4 py-3 text-sm font-semibold text-white" type="submit">Continue to sign in</button>
+            {localDev ? <>
+              <h2 className="font-serif text-xl">Local development sign-in</h2>
+              <p className="mt-2 text-sm leading-6 text-muted">Select a seeded PostgreSQL persona. This option appears only while local development authentication is enabled.</p>
+              <label className="mt-4 block text-sm text-muted">Persona
+                <select name="role" defaultValue="owner" className="mt-1 w-full rounded-md border border-hairline bg-bg px-3 py-2 text-ink">
+                  <option value="owner">Owner</option><option value="editor">Editor</option><option value="reviewer">Reviewer</option><option value="viewer">Viewer</option>
+                </select>
+              </label>
+              <button className="mt-5 w-full rounded-md bg-accent px-4 py-3 text-sm font-semibold text-white" type="submit">Open local workspace</button>
+            </> : <>
+              <h2 className="font-serif text-xl">Continue securely</h2>
+              <p className="mt-2 text-sm leading-6 text-muted">You’ll continue to the secure sign-in page.</p>
+              <button className="mt-6 w-full rounded-md bg-accent px-4 py-3 text-sm font-semibold text-white" type="submit">Continue to sign in</button>
+            </>}
           </form>
         ) : (
           <section className="mt-8 max-w-xl rounded-lg border border-hairline bg-surface p-5 sm:p-7">
