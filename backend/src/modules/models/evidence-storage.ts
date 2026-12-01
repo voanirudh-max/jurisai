@@ -18,6 +18,7 @@ export const EVIDENCE_MIME_TYPES = [
   "application/pdf",
   "text/plain",
   "text/csv",
+  "application/json",
   "image/png",
   "image/jpeg",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -57,7 +58,7 @@ export function validateEvidenceFile(fileName: string, mimeType: string, bytes: 
   if (!(EVIDENCE_MIME_TYPES as readonly string[]).includes(mimeType)) throw new Error("unsupported_file_type");
   const extension = normalizedName.split(".").at(-1)?.toLowerCase();
   const matchingExtensions: Record<string, string[]> = {
-    "application/pdf": ["pdf"], "text/plain": ["txt"], "text/csv": ["csv"],
+    "application/pdf": ["pdf"], "text/plain": ["txt", "md"], "text/csv": ["csv"], "application/json": ["json"],
     "image/png": ["png"], "image/jpeg": ["jpg", "jpeg"],
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ["docx"],
   };

@@ -40,7 +40,7 @@ docker build -t <account>.dkr.ecr.ap-south-1.amazonaws.com/jurisai-api:<git-sha>
 docker push <account>.dkr.ecr.ap-south-1.amazonaws.com/jurisai-api:<git-sha>
 ```
 
-Before deploying application tasks, run a one-off ECS task using the same image, VPC, secrets, and task role with command `node dist/db/migrate.js`. Confirm the task exits successfully and that `schema_migrations` contains every repository migration through `0014_production_trust_retention`. Never edit an already-applied migration; add a new numbered migration.
+Before deploying application tasks, run a one-off ECS task using the same image, VPC, secrets, and task role with command `node dist/db/migrate.js`. Confirm the task exits successfully and that `schema_migrations` contains every repository migration through `0015_evidence_ingestion_drafting`. Never edit an already-applied migration; add a new numbered migration.
 
 Update the ECS service to the image digest/tag, wait for steady state, then verify `/health/live` and `/health/ready`. Run `cd backend && npm run verify:ap-south-1` from an operator environment with the approved runtime configuration and credentials. Confirm a Cognito user can sign in and use the workspace, upload/download/delete evidence, and that two test organizations cannot access each other's records or objects. Keep generation disabled until reviewed evidence/data-handling controls are approved.
 

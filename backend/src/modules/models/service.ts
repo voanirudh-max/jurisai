@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { withUserContext } from "../../db/index.js";
 import {
   auditEvents,
@@ -7,6 +7,9 @@ import {
   documentClaims,
   documentVersions,
   evidenceFiles,
+  evidenceExtractedFacts,
+  evidenceDraftSections,
+  evidenceDraftSectionSources,
   evidenceItems,
   obligationClaimLinks,
   modelVersions,
@@ -18,6 +21,7 @@ import {
 } from "../../db/schema.js";
 import { ANNEX_XI_OBLIGATIONS, resolveObligationTransition, summarizeObligationBlockers, type AnnexXIObligationKey, type AnnexXIObligationStatus } from "./annex-xi-obligations.js";
 import { evidenceStorage, makeEvidenceStorageKey, validateEvidenceFile } from "./evidence-storage.js";
+import { buildDraftSections, extractEvidencePassages } from "./evidence-ingestion.js";
 import {
   resolveReviewTransition,
   WorkspaceAccessError,
@@ -686,13 +690,25 @@ export async function uploadEvidenceFile(
         uploadedAt: evidenceFiles.uploadedAt,
       });
       if (!file) throw new Error("Evidence file metadata insert returned no row");
+      const passages = extractEvidencePassages(metadata.fileName, metadata.mimeType, input.bytes);
+      if (passages.length) await contextTx.insert(evidenceExtractedFacts).values(passages.map((passage) => ({
+        organizationId, modelId, modelVersionId, evidenceId, fileId,
+        passage: passage.text,
+        sourceOffset: passage.sourceOffset,
+        endOffset: Math.max(passage.endOffset, passage.sourceOffset + 1),
+        lineNumber: passage.lineNumber,
+        pageNumber: passage.pageNumber,
+        sourceSection: passage.section,
+        obligationKey: passage.obligationKey,
+        confidencePermille: Math.round(passage.confidence * 1000),
+      })));
       await contextTx.insert(auditEvents).values({
         organizationId,
         actorSubject: userSubject,
         action: "evidence.file_uploaded",
         entityType: "evidence_file",
         entityId: fileId,
-        comment: JSON.stringify({ evidenceId, fileName: metadata.fileName, mimeType: metadata.mimeType, byteSize: metadata.byteSize, sha256: metadata.sha256 }),
+        comment: JSON.stringify({ evidenceId, fileName: metadata.fileName, mimeType: metadata.mimeType, byteSize: metadata.byteSize, sha256: metadata.sha256, extractedFactCount: passages.length }),
       });
       return file;
     });
@@ -700,6 +716,135 @@ export async function uploadEvidenceFile(
     if (stored) await evidenceStorage.delete(storageKey).catch(() => undefined);
     throw error;
   }
+}
+
+export async function listEvidenceDrafting(userSubject: string, organizationId: string, modelId: string, modelVersionId: string) {
+  return withUserContext(userSubject, async (tx) => {
+    await assertModelAccess(tx, userSubject, organizationId, modelId);
+    const [version] = await tx.select({ id: modelVersions.id }).from(modelVersions).where(and(
+      eq(modelVersions.id, modelVersionId), eq(modelVersions.organizationId, organizationId), eq(modelVersions.modelId, modelId),
+    )).limit(1);
+    if (!version) throw new WorkspaceAccessError(404, "model_version_not_found");
+    const facts = await tx.select({
+      id: evidenceExtractedFacts.id,
+      evidenceId: evidenceExtractedFacts.evidenceId,
+      fileId: evidenceExtractedFacts.fileId,
+      passage: evidenceExtractedFacts.passage,
+      sourceOffset: evidenceExtractedFacts.sourceOffset,
+      endOffset: evidenceExtractedFacts.endOffset,
+      lineNumber: evidenceExtractedFacts.lineNumber,
+      pageNumber: evidenceExtractedFacts.pageNumber,
+      sourceSection: evidenceExtractedFacts.sourceSection,
+      obligationKey: evidenceExtractedFacts.obligationKey,
+      confidencePermille: evidenceExtractedFacts.confidencePermille,
+      reviewStatus: evidenceExtractedFacts.reviewStatus,
+      reviewedBySubject: evidenceExtractedFacts.reviewedBySubject,
+      reviewedAt: evidenceExtractedFacts.reviewedAt,
+      createdAt: evidenceExtractedFacts.createdAt,
+      fileName: evidenceFiles.fileName,
+      sha256: evidenceFiles.sha256,
+    }).from(evidenceExtractedFacts).innerJoin(evidenceFiles, and(
+      eq(evidenceFiles.id, evidenceExtractedFacts.fileId),
+      eq(evidenceFiles.organizationId, evidenceExtractedFacts.organizationId),
+      eq(evidenceFiles.modelId, evidenceExtractedFacts.modelId),
+      eq(evidenceFiles.modelVersionId, evidenceExtractedFacts.modelVersionId),
+      eq(evidenceFiles.evidenceId, evidenceExtractedFacts.evidenceId),
+    )).where(and(
+      eq(evidenceExtractedFacts.organizationId, organizationId),
+      eq(evidenceExtractedFacts.modelId, modelId),
+      eq(evidenceExtractedFacts.modelVersionId, modelVersionId),
+      isNull(evidenceFiles.deletedAt),
+    )).orderBy(evidenceFiles.fileName, evidenceExtractedFacts.sourceOffset).limit(2000);
+    const sections = await tx.select({
+      id: evidenceDraftSections.id,
+      obligationKey: evidenceDraftSections.obligationKey,
+      content: evidenceDraftSections.content,
+      updatedAt: evidenceDraftSections.updatedAt,
+      generatedBySubject: evidenceDraftSections.generatedBySubject,
+      factId: evidenceDraftSectionSources.factId,
+    }).from(evidenceDraftSections).leftJoin(evidenceDraftSectionSources, and(
+      eq(evidenceDraftSectionSources.sectionId, evidenceDraftSections.id),
+      eq(evidenceDraftSectionSources.organizationId, organizationId),
+    )).where(and(
+      eq(evidenceDraftSections.organizationId, organizationId),
+      eq(evidenceDraftSections.modelId, modelId),
+      eq(evidenceDraftSections.modelVersionId, modelVersionId),
+    )).orderBy(evidenceDraftSections.obligationKey);
+    return {
+      facts,
+      sections: [...new Map(sections.map((section) => [section.id, {
+        id: section.id, obligationKey: section.obligationKey, content: section.content,
+        updatedAt: section.updatedAt, generatedBySubject: section.generatedBySubject,
+        sourceFactIds: sections.filter((source) => source.id === section.id && source.factId).map((source) => source.factId!),
+      }])).values()],
+      warnings: ANNEX_XI_OBLIGATIONS.map((obligation) => ({
+        obligationKey: obligation.key,
+        warning: facts.some((fact) => fact.obligationKey === obligation.key && fact.reviewStatus === "accepted")
+          ? null : "No human-accepted source fact is available; draft content remains an explicit gap.",
+      })),
+    };
+  });
+}
+
+export async function reviewExtractedFact(userSubject: string, organizationId: string, modelId: string, modelVersionId: string, factId: string, reviewStatus: "accepted" | "rejected") {
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+    if (!["owner", "reviewer"].includes(membership.role)) throw new WorkspaceAccessError(403, "fact_review_role_required");
+    return contextTx.transaction(async (tx) => {
+      const [fact] = await tx.select({ id: evidenceExtractedFacts.id, reviewStatus: evidenceExtractedFacts.reviewStatus })
+        .from(evidenceExtractedFacts).where(and(
+          eq(evidenceExtractedFacts.id, factId), eq(evidenceExtractedFacts.organizationId, organizationId),
+          eq(evidenceExtractedFacts.modelId, modelId), eq(evidenceExtractedFacts.modelVersionId, modelVersionId),
+        )).limit(1).for("update");
+      if (!fact) throw new WorkspaceAccessError(404, "extracted_fact_not_found");
+      await tx.update(evidenceExtractedFacts).set({ reviewStatus, reviewedBySubject: userSubject, reviewedAt: new Date() }).where(eq(evidenceExtractedFacts.id, factId));
+      await tx.insert(auditEvents).values({ organizationId, actorSubject: userSubject, action: `evidence.fact_${reviewStatus}`, entityType: "evidence_extracted_fact", entityId: factId });
+      return { id: factId, from: fact.reviewStatus, reviewStatus };
+    });
+  });
+}
+
+export async function generateEvidenceDraftSections(userSubject: string, organizationId: string, modelId: string, modelVersionId: string) {
+  return withUserContext(userSubject, async (contextTx) => {
+    const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
+    requireEditor(membership.role);
+    return contextTx.transaction(async (tx) => {
+      const [version] = await tx.select({ id: modelVersions.id }).from(modelVersions).where(and(
+        eq(modelVersions.id, modelVersionId), eq(modelVersions.organizationId, organizationId), eq(modelVersions.modelId, modelId),
+      )).limit(1);
+      if (!version) throw new WorkspaceAccessError(404, "model_version_not_found");
+      const facts = await tx.select({ id: evidenceExtractedFacts.id, text: evidenceExtractedFacts.passage, obligationKey: evidenceExtractedFacts.obligationKey, reviewStatus: evidenceExtractedFacts.reviewStatus })
+        .from(evidenceExtractedFacts).where(and(
+          eq(evidenceExtractedFacts.organizationId, organizationId), eq(evidenceExtractedFacts.modelId, modelId), eq(evidenceExtractedFacts.modelVersionId, modelVersionId),
+        ));
+      const generated = buildDraftSections(facts);
+      const persisted: Array<{ id: string; obligationKey: string; content: string; sourceFactIds: string[] }> = [];
+      const generatedKeys = generated.map((section) => section.obligationKey);
+      await tx.delete(evidenceDraftSections).where(and(
+        eq(evidenceDraftSections.organizationId, organizationId),
+        eq(evidenceDraftSections.modelId, modelId),
+        eq(evidenceDraftSections.modelVersionId, modelVersionId),
+        ...(generatedKeys.length ? [notInArray(evidenceDraftSections.obligationKey, generatedKeys)] : []),
+      ));
+      for (const section of generated) {
+        const [row] = await tx.insert(evidenceDraftSections).values({
+          organizationId, modelId, modelVersionId, obligationKey: section.obligationKey,
+          content: section.content.slice(0, 24000), generatedBySubject: userSubject,
+        }).onConflictDoUpdate({
+          target: [evidenceDraftSections.organizationId, evidenceDraftSections.modelId, evidenceDraftSections.modelVersionId, evidenceDraftSections.obligationKey],
+          set: { content: section.content.slice(0, 24000), generatedBySubject: userSubject, updatedAt: new Date() },
+        }).returning({ id: evidenceDraftSections.id, obligationKey: evidenceDraftSections.obligationKey, content: evidenceDraftSections.content });
+        if (!row) continue;
+        await tx.delete(evidenceDraftSectionSources).where(and(
+          eq(evidenceDraftSectionSources.organizationId, organizationId), eq(evidenceDraftSectionSources.sectionId, row.id),
+        ));
+        if (section.sourceFactIds.length) await tx.insert(evidenceDraftSectionSources).values(section.sourceFactIds.map((factId) => ({ organizationId, modelId, modelVersionId, sectionId: row.id, factId, addedBySubject: userSubject })));
+        persisted.push({ ...row, sourceFactIds: section.sourceFactIds });
+      }
+      await tx.insert(auditEvents).values({ organizationId, actorSubject: userSubject, action: "evidence.draft_sections_generated", entityType: "model_version", entityId: modelVersionId, comment: JSON.stringify({ sectionCount: persisted.length }) });
+      return { sections: persisted, warnings: ANNEX_XI_OBLIGATIONS.filter((obligation) => !persisted.some((section) => section.obligationKey === obligation.key)).map((obligation) => ({ obligationKey: obligation.key, warning: "No human-accepted source fact is available; section needs evidence or manual drafting." })) };
+    });
+  });
 }
 
 export async function downloadEvidenceFile(

@@ -230,6 +230,31 @@ export async function deleteEvidenceFileAction(organizationId, modelId, modelVer
   redirect("/workspace?evidenceUpdated=1");
 }
 
+export async function reviewExtractedFactAction(organizationId, modelId, modelVersionId, factId, formData) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const reviewStatus = String(formData.get("reviewStatus") ?? "");
+  if (![organizationId, modelId, modelVersionId, factId].every((id) => uuid.test(id)) || !["accepted", "rejected"].includes(reviewStatus)) redirect("/workspace?error=Invalid%20extracted%20fact%20review.");
+  try {
+    await backendRequest(`/v1/workspaces/${organizationId}/models/${modelId}/versions/${modelVersionId}/evidence-facts/${factId}/review`, { method: "POST", body: JSON.stringify({ reviewStatus }) });
+  } catch {
+    redirect("/workspace?error=Fact%20review%20failed.%20Only%20workspace%20owners%20and%20reviewers%20can%20decide%20facts.");
+  }
+  revalidatePath("/workspace");
+  redirect("/workspace?evidenceUpdated=1");
+}
+
+export async function generateEvidenceDraftSectionsAction(organizationId, modelId, modelVersionId) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (![organizationId, modelId, modelVersionId].every((id) => uuid.test(id))) redirect("/workspace?error=Invalid%20draft%20generation%20request.");
+  try {
+    await backendRequest(`/v1/workspaces/${organizationId}/models/${modelId}/versions/${modelVersionId}/evidence-drafting/generate`, { method: "POST" });
+  } catch {
+    redirect("/workspace?error=Section%20drafting%20failed.%20Review%20source%20facts%20and%20workspace%20permissions.");
+  }
+  revalidatePath("/workspace");
+  redirect("/workspace?evidenceUpdated=1");
+}
+
 export async function updateAnnexXIObligationAction(organizationId, modelId, modelVersionId, obligationKey, formData) {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const allowedKeys = ["model_overview", "architecture_design", "training_validation_data", "evaluation_testing", "risk_management", "cybersecurity", "compute_training", "energy_consumption"];
