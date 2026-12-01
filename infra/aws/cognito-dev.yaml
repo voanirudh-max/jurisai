@@ -1,0 +1,102 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: JurisAI development Cognito user pool and confidential web app client.
+
+Parameters:
+  CognitoDomainPrefix:
+    Type: String
+    Description: Globally unique Cognito managed-login prefix in ap-south-1.
+    AllowedPattern: '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'
+    MinLength: 3
+    MaxLength: 63
+  CallbackUrls:
+    Type: CommaDelimitedList
+    Default: 'http://localhost:3000/api/auth/callback/cognito,https://getjurisai.com/api/auth/callback/cognito,https://www.getjurisai.com/api/auth/callback/cognito'
+    Description: Exact Auth.js callback URLs. Add the actual Vercel deployment URL before using production sign-in.
+  LogoutUrls:
+    Type: CommaDelimitedList
+    Default: 'http://localhost:3000,https://getjurisai.com,https://www.getjurisai.com'
+    Description: Exact post-logout URLs.
+
+Resources:
+  JurisAiUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: jurisai-dev
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      MfaConfiguration: OPTIONAL
+      EnabledMfas:
+        - SOFTWARE_TOKEN_MFA
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+          TemporaryPasswordValidityDays: 3
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      DeletionProtection: ACTIVE
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate:
+          - email
+      Schema:
+        - Name: email
+          Required: true
+          Mutable: true
+
+  JurisAiManagedLoginDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Ref CognitoDomainPrefix
+      UserPoolId: !Ref JurisAiUserPool
+
+  JurisAiWebClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: jurisai-web-dev
+      UserPoolId: !Ref JurisAiUserPool
+      GenerateSecret: true
+      EnableTokenRevocation: true
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_REFRESH_TOKEN_AUTH
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+        - profile
+      SupportedIdentityProviders:
+        - COGNITO
+      CallbackURLs: !Ref CallbackUrls
+      LogoutURLs: !Ref LogoutUrls
+      DefaultRedirectURI: !Select [0, !Ref CallbackUrls]
+      RefreshTokenValidity: 30
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+
+Outputs:
+  Region:
+    Description: AWS region for this development identity stack.
+    Value: !Ref AWS::Region
+  UserPoolId:
+    Value: !Ref JurisAiUserPool
+  WebClientId:
+    Value: !Ref JurisAiWebClient
+  Issuer:
+    Value: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${JurisAiUserPool}'
+  ManagedLoginDomain:
+    Value: !Sub 'https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com'

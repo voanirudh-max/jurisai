@@ -13,7 +13,7 @@ const FLOP_TIERS = {
 const FAQ_ITEMS = [
   {
     q: "Does EU AI Act apply to my company if I'm not based in Europe?",
-    a: "Yes. Article 53(2) explicitly extends all GPAI provider obligations to companies outside the EU if their models are placed on the EU market or put into service in Europe. If EU users or businesses can access your model via API, you have full Article 53 obligations regardless of where your company is incorporated.",
+    a: "Potentially. The AI Act applies to providers placing GPAI models on the Union market whether they are established in the EU or a third country. Whether your model qualifies, whether your organization is its provider, and whether an exemption applies depend on the facts. API access can be a way a model is made available, but access alone does not establish your role or obligations. Get a fact-specific legal assessment.",
   },
   {
     q: "What exactly is Annex XI and why do I need it?",
@@ -25,7 +25,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "What's the difference between a GPAI provider and a GPAI deployer?",
-    a: "A provider develops or trains the GPAI model and places it on the market. A deployer integrates an existing GPAI model into their own AI system. If you fine-tune a base model and offer it to others, you are a provider with full Article 53 obligations. If you only use an API without modification, you are likely a deployer with reduced obligations.",
+    a: "A provider is the entity that develops, or has developed, a GPAI model and places it on the market under its own name or trademark. A downstream provider integrates a GPAI model into an AI system; a deployer uses an AI system under its authority. Fine-tuning or API use does not by itself settle the role: the model, changes, branding, and market activity matter.",
   },
   {
     q: "What happens if I don't comply?",
@@ -120,7 +120,7 @@ function HeroDocumentPreview() {
               1.3 · Article 54 Authorised Rep
             </p>
             <p className="mt-1 text-[10px] text-muted">
-              Non-EU provider — required ✓
+              Article 54 may require an EU representative
             </p>
           </div>
 
@@ -199,30 +199,28 @@ export default function Home() {
 
   const riskDocs = {
     full: [
-      "Annex XI technical documentation (all 9 mandatory categories)",
-      "Annex XII information package for downstream providers",
-      "Copyright compliance policy (Article 53(1)(c))",
-      "Training data summary with lawful basis (Article 53(1)(d))",
-      "EU database registration dossier (where applicable)",
-      "Systemic-risk–related disclosures and FLOPs evidence",
+      "Confirm who developed or commissioned the model and who makes it available",
+      "Assess whether the model qualifies as GPAI and whether an exemption applies",
+      "Review technical documentation, downstream information, copyright policy, and training-content summary duties",
+      "Assess systemic-risk status separately; this screen does not determine it",
     ],
     standard: [
-      "Annex XI technical documentation (core GPAI fields)",
-      "Annex XII downstream capability and limitation summary",
-      "Copyright and reservation-of-rights policy draft",
-      "Training data provenance summary",
+      "Confirm who developed or commissioned the model and who makes it available",
+      "Assess whether the model qualifies as GPAI and whether an exemption applies",
+      "Review potentially relevant technical documentation and public-transparency duties",
+      "Check market history, intended uses, model capabilities, and training compute",
     ],
     limited: [
-      "Optional transparency annex (best practice)",
-      "Internal model card aligned to voluntary codes",
-      "Deployer-facing usage guidelines (if you later enter the EU market)",
+      "This screen did not identify a clear trigger from the answers provided",
+      "Lower training compute or limited EU availability alone does not establish an exemption",
+      "Keep model, provider, market, and intended-use facts available for a legal review",
     ],
   };
 
   const tierLabel = {
-    full: { headline: "FULL ARTICLE 53 OBLIGATIONS APPLY", priority: "PRIORITY · HIGH" },
-    standard: { headline: "STANDARD GPAI OBLIGATIONS APPLY", priority: "PRIORITY · MEDIUM" },
-    limited: { headline: "LIMITED EU AI ACT EXPOSURE", priority: "PRIORITY · LOW" },
+    full: { headline: "STRONG POTENTIAL SCOPE SIGNAL", priority: "LEGAL REVIEW REQUIRED" },
+    standard: { headline: "POSSIBLE GPAI SCOPE", priority: "LEGAL REVIEW REQUIRED" },
+    limited: { headline: "NO CLEAR SIGNAL FROM THESE ANSWERS", priority: "NOT A LEGAL DETERMINATION" },
   };
 
   const labelClass =
@@ -286,6 +284,9 @@ export default function Home() {
         <p className="font-sans text-left text-[11px] font-medium uppercase tracking-[0.08em] leading-snug text-dim sm:text-right">
           Articles 51–56 · Regulation (EU) 2024/1689
         </p>
+        <Link href="/login" className="rounded-md border border-hairline px-3 py-2 text-xs font-medium text-accent">
+          Workspace sign in
+        </Link>
       </header>
 
       {/* Enforcement banner */}
@@ -327,6 +328,12 @@ export default function Home() {
                   className={`${secondaryBtnClass} sm:min-w-[240px]`}
                 >
                   See what Annex XI requires
+                </Link>
+                <Link
+                  href="/workspace/demo"
+                  className="rounded-md border border-hairline px-5 py-3 text-sm font-medium text-accent transition-colors hover:border-accent"
+                >
+                  Try the synthetic review demo
                 </Link>
               </div>
 
@@ -472,20 +479,20 @@ export default function Home() {
         <section className="mx-auto max-w-[1200px] px-6 pb-16 sm:px-12 sm:pb-20">
           <div className="border border-hairline bg-surface p-[40px]">
             <p className="font-sans text-[10px] font-medium uppercase tracking-[0.12em] text-dim">
-              FREE GPAI RISK ASSESSMENT
+              INITIAL GPAI SCOPE SCREEN
             </p>
             <h2 className="font-serif mt-4 text-[24px] font-medium leading-tight text-ink sm:text-[28px]">
-              Does EU AI Act apply to your model?
+              Could your model fall within the EU AI Act?
             </h2>
             <p className="mt-3 max-w-[640px] text-[14px] leading-[1.7] text-muted">
-              Answer 4 questions to find out exactly which obligations apply to you.
+              Answer 4 questions for an initial scope signal. This screen cannot determine your legal status or confirm which obligations apply.
             </p>
 
             <div className="mt-10 space-y-10">
               {/* Q1 */}
               <div>
                 <p className="mb-3 text-[13px] font-medium text-ink">
-                  Q1 · Is your model accessible via API or deployed in Europe?
+                  Q1 · Is the model made available in the EU, for example through an API, download, or cloud service?
                 </p>
                 <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                   {["yes", "no"].map((v) => {
@@ -605,13 +612,13 @@ export default function Home() {
                 onClick={handleRiskCheck}
                 className={`${primaryBtnClass} px-6`}
               >
-                Check my obligations →
+                Review my answers →
               </button>
             </div>
 
             {riskIncomplete && (
               <p className="font-sans mt-4 text-[11px] font-medium uppercase tracking-[0.08em] text-muted">
-                Please answer all four questions to see your obligation level.
+                Please answer all four questions to see the initial scope signal.
               </p>
             )}
 
@@ -628,11 +635,11 @@ export default function Home() {
                 </p>
                 <p className="mt-3 text-[14px] leading-[1.7] text-muted">
                   {riskTier === "full" &&
-                    "Based on your answers, you likely qualify as a GPAI provider with systemic-risk-level documentation duties. You need the full documentation stack below before EU market placement or service."}
+                    "Your answers suggest a strong potential GPAI-provider scope signal. This does not establish that you are the provider, that the model is systemic-risk, or that an exemption applies. Confirm who developed or commissioned the model, who makes it available in the Union, its capabilities and compute, and any applicable exemptions with qualified counsel."}
                   {riskTier === "standard" &&
-                    "Your profile suggests core GPAI provider obligations under Article 53. Generate the documents below to align with Annex XI and XII before scaling EU access."}
+                    "Your answers suggest possible GPAI scope. More facts determine whether the model qualifies, whether your organization is its provider, and which duties apply. Treat the checklist below as topics to investigate, not confirmed obligations."}
                   {riskTier === "limited" &&
-                    "If you do not place a GPAI model on the EU market or put it into service in Europe, many Article 53 provider obligations may not attach yet. Voluntary documentation still reduces partner and investor risk."}
+                    "This screen did not identify a clear signal based on your answers. That is not proof that the AI Act is out of scope or that an exemption applies."}
                 </p>
                 <ul className="mt-6 space-y-2 text-[14px] text-ink">
                   {riskDocs[riskTier].map((d) => (
@@ -644,7 +651,7 @@ export default function Home() {
                 </ul>
                 <div className="mt-8">
                   <Link href="/generate" className={`${primaryBtnClass} px-6`}>
-                    Generate these documents →
+                    Open the document generator →
                   </Link>
                 </div>
               </div>
@@ -652,13 +659,13 @@ export default function Home() {
           </div>
         </section>
 
-        {/* Fine calculator strip */}
+        {/* Drafting scope note */}
         <section className="w-full border-y border-hairline bg-chrome px-6 py-12 text-center sm:px-12">
           <p className="mx-auto max-w-[900px] font-serif text-[15px] leading-[1.7] text-ink sm:text-[16px]">
-            A company with €10M annual revenue faces up to €300,000 in fines for missing Annex XI documentation.
+            JurisAI creates a working draft from information you provide. It does not certify compliance or decide which legal duties apply.
           </p>
           <p className="font-sans mt-3 text-[10px] font-medium uppercase tracking-[0.12em] text-dim">
-            Article 101 · Regulation (EU) 2024/1689
+            Regulation (EU) 2024/1689 · Review with qualified counsel
           </p>
         </section>
 

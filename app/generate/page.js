@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { marked } from "marked";
 
 marked.setOptions({ gfm: true, breaks: false });
@@ -387,6 +387,10 @@ const initialForm = {
   },
 };
 
+function generationContextKey(context) {
+  return `${context.organizationId}:${context.modelId}:${context.modelVersionId}`;
+}
+
 const REFERENCE_PATTERNS = [
   /document\s+reference(?:\s+number)?\s*[:\-]\s*\*?\*?\s*([A-Z0-9][A-Z0-9._\-\/]{3,})/i,
   /reference\s+number\s*[:\-]\s*\*?\*?\s*([A-Z0-9][A-Z0-9._\-\/]{3,})/i,
@@ -430,8 +434,50 @@ export default function GeneratePage() {
   const [generateStatus, setGenerateStatus] = useState("Generating...");
   const [generateError, setGenerateError] = useState(null);
   const [generatedDocument, setGeneratedDocument] = useState("");
+  const [savedDocumentVersionNumber, setSavedDocumentVersionNumber] = useState(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [pdfError, setPdfError] = useState(null);
+  const [dataProcessingAcknowledged, setDataProcessingAcknowledged] = useState(false);
+  const [generationAvailabilityChecked, setGenerationAvailabilityChecked] = useState(false);
+  const [generationAvailable, setGenerationAvailable] = useState(false);
+  const [generationAvailabilityReason, setGenerationAvailabilityReason] = useState(null);
+  const [generationContexts, setGenerationContexts] = useState([]);
+  const [selectedGenerationContextKey, setSelectedGenerationContextKey] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/generate", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((status) => {
+        if (!active) return;
+        const contexts = Array.isArray(status.contexts) ? status.contexts : [];
+        setGenerationContexts(contexts);
+        setGenerationAvailable(status.available === true && contexts.length > 0);
+        setGenerationAvailabilityReason(status.reason ?? null);
+        if (status.available === true && contexts.length > 0) {
+          setSelectedGenerationContextKey(generationContextKey(contexts[0]));
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setGenerationAvailable(false);
+          setGenerationAvailabilityReason("authorization_service_unavailable");
+        }
+      })
+      .finally(() => {
+        if (active) setGenerationAvailabilityChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const selectedGenerationContext = useMemo(
+    () => generationContexts.find(
+      (context) => generationContextKey(context) === selectedGenerationContextKey,
+    ) ?? null,
+    [generationContexts, selectedGenerationContextKey],
+  );
 
   const progressPercent = useMemo(() => {
     if (step >= RESULT_STEP) return 100;
@@ -651,7 +697,8 @@ export default function GeneratePage() {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (step !== FORM_STEP_COUNT) return;
+    if (step !== FORM_STEP_COUNT || !generationAvailable || !selectedGenerationContext) return;
+    if (!dataProcessingAcknowledged) return;
 
     setGenerateError(null);
     setGenerateLoading(true);
@@ -661,44 +708,64 @@ export default function GeneratePage() {
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          context: {
+            organizationId: selectedGenerationContext.organizationId,
+            modelId: selectedGenerationContext.modelId,
+            modelVersionId: selectedGenerationContext.modelVersionId,
+          },
+          form,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const category =
           res.status === 429
             ? "Rate limited"
-            : res.status >= 500
-              ? "Server error"
+            : res.status === 503
+              ? "Generation unavailable"
+              : res.status === 403
+                ? "Workspace access denied"
               : res.status === 502
-                ? "Upstream API error"
-                : "Generation failed";
+                ? "Generation service error"
+                : res.status >= 500
+                  ? "Server error"
+                  : res.status === 401
+                    ? "Sign-in required"
+                    : "Generation failed";
         const detail =
           typeof data.error === "string" ? data.error : "Unknown error";
         const err = new Error(`${category}: ${detail}`);
-        err.retryable = res.status === 429 || res.status >= 500;
+        err.retryable = res.status === 429 || res.status === 502;
         throw err;
       }
       if (typeof data.document !== "string") {
         throw new Error("Invalid response: missing document payload");
       }
-      return data.document;
+      if (!Number.isInteger(data.documentVersionNumber) || data.documentStatus !== "draft") {
+        throw new Error("The workspace did not confirm that the draft was saved.");
+      }
+      return {
+        document: data.document,
+        versionNumber: data.documentVersionNumber,
+      };
     }
 
     try {
-      let document;
+      let savedDraft;
       try {
-        document = await requestGeneration();
+        savedDraft = await requestGeneration();
       } catch (firstErr) {
         if (firstErr instanceof Error && firstErr.retryable) {
           setGenerateStatus("Retrying...");
           await new Promise((resolve) => setTimeout(resolve, 2000));
-          document = await requestGeneration();
+          savedDraft = await requestGeneration();
         } else {
           throw firstErr;
         }
       }
-      setGeneratedDocument(document);
+      setGeneratedDocument(savedDraft.document);
+      setSavedDocumentVersionNumber(savedDraft.versionNumber);
       setStep(RESULT_STEP);
     } catch (err) {
       setGenerateError(
@@ -819,7 +886,7 @@ export default function GeneratePage() {
           <p className="mb-6 mt-3 text-[13px] leading-[1.7] text-muted">
             Structured technical documentation required under Article 53(1)(a)
             of Regulation (EU) 2024/1689 — complete each section to generate
-            your Annex XI compliance record.
+            your Annex XI working draft.
           </p>
 
           {/* Tabs */}
@@ -1782,6 +1849,11 @@ export default function GeneratePage() {
                     Document reference · {documentReference}
                   </p>
                 )}
+                {savedDocumentVersionNumber !== null && (
+                  <p role="status" className="font-sans text-[11px] text-muted">
+                    Saved to this workspace as draft version {savedDocumentVersionNumber}.
+                  </p>
+                )}
                 <div
                   className="juris-doc max-h-[600px] overflow-y-auto rounded-lg border border-hairline bg-surface p-6"
                   dangerouslySetInnerHTML={{ __html: renderedHtml }}
@@ -1807,6 +1879,72 @@ export default function GeneratePage() {
           </div>
 
           <div className="mt-8">
+            {step === FORM_STEP_COUNT && (
+              <div className="mb-6 rounded-md border border-hairline bg-bg p-4">
+                <p className="text-[12px] leading-[1.7] text-muted">
+                  {generationAvailable
+                    ? "Submitted answers will be sent to Anthropic for draft generation and saved as model-version evidence in the JurisAI workspace database, where authorized organization members can view them. These answers are not independently verified. Use synthetic or public information only in this prototype; do not submit customer-confidential, personal, or otherwise sensitive company data."
+                    : generationAvailabilityChecked
+                      ? generationAvailabilityReason === "no_editable_model_version"
+                        ? "No editable model version is available. Create a workspace, model, and version before generating. Use synthetic or public information only; do not enter customer-confidential, personal, or otherwise sensitive company data."
+                        : generationAvailabilityReason === "authorization_service_unavailable"
+                          ? "Workspace authorization is unavailable. Draft generation has been blocked. Use synthetic or public information only; do not enter customer-confidential, personal, or otherwise sensitive company data."
+                          : "Draft generation is currently disabled while sign-in and data handling controls are completed. Use synthetic or public information only; do not enter customer-confidential, personal, or otherwise sensitive company data."
+                      : "Checking whether draft generation is available. Do not enter confidential, personal, or otherwise sensitive company data."}
+                </p>
+                {!generationAvailable && generationAvailabilityChecked && generationAvailabilityReason === "no_editable_model_version" && (
+                  <Link href="/workspace" className="mt-3 inline-block text-xs font-medium underline">
+                    Set up a workspace model and version
+                  </Link>
+                )}
+                {generationAvailable && (
+                  <div className="mt-4">
+                    <label htmlFor="generation-context" className={labelClass}>
+                      Workspace · model · version
+                    </label>
+                    <select
+                      id="generation-context"
+                      value={selectedGenerationContextKey}
+                      onChange={(event) => {
+                        const nextContext = generationContexts.find(
+                          (context) => generationContextKey(context) === event.target.value,
+                        );
+                        setSelectedGenerationContextKey(event.target.value);
+                        setDataProcessingAcknowledged(false);
+                        if (nextContext) {
+                          setForm((previous) => ({
+                            ...previous,
+                            modelName: nextContext.modelName,
+                            providerName: nextContext.providerName ?? previous.providerName,
+                            versionNumber: nextContext.versionLabel,
+                            releaseDate: nextContext.releaseDate ?? previous.releaseDate,
+                          }));
+                        }
+                      }}
+                      className={inputClass}
+                      required
+                    >
+                      {generationContexts.map((context) => (
+                        <option key={generationContextKey(context)} value={generationContextKey(context)}>
+                          {context.organizationName} · {context.modelName} · {context.versionLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {generationAvailable && (
+                  <label className="mt-3 flex cursor-pointer items-start gap-2 text-[12px] leading-[1.6] text-ink">
+                    <input
+                      type="checkbox"
+                      checked={dataProcessingAcknowledged}
+                      onChange={(event) => setDataProcessingAcknowledged(event.target.checked)}
+                      className="juris-check mt-0.5"
+                    />
+                    <span>I understand these answers will be sent to Anthropic and saved as workspace evidence, and I want to generate a draft.</span>
+                  </label>
+                )}
+              </div>
+            )}
             <div className="flex items-center justify-between">
               <button
                 type="button"
@@ -1834,10 +1972,16 @@ export default function GeneratePage() {
               ) : step === RESULT_STEP ? null : (
                 <button
                   type="submit"
-                  disabled={generateLoading}
+                  disabled={generateLoading || !generationAvailabilityChecked || !generationAvailable || !selectedGenerationContext || !dataProcessingAcknowledged}
                   className="font-sans rounded-[7px] bg-ink px-5 py-2.5 text-[11px] font-medium uppercase tracking-[0.12em] text-bg transition-colors hover:bg-[#3a342c] disabled:cursor-not-allowed disabled:opacity-70"
                 >
-                  {generateLoading ? generateStatus : "Submit →"}
+                  {generateLoading
+                    ? generateStatus
+                    : !generationAvailabilityChecked
+                      ? "Checking access…"
+                      : !generationAvailable
+                        ? "Generation unavailable"
+                        : "Submit →"}
                 </button>
               )}
             </div>
