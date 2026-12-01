@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Pool } from "pg";
+import { serializeSafeError } from "../logging.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -68,6 +69,6 @@ async function migrate() {
 }
 
 migrate().catch((error: unknown) => {
-  console.error("Database migration failed", error instanceof Error ? error.message : "Unknown error");
+  console.error("Database migration failed", serializeSafeError(error));
   process.exitCode = 1;
 });

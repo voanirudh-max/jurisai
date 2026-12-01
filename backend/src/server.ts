@@ -2,6 +2,7 @@ import "dotenv/config";
 import { z } from "zod";
 import { pool } from "./db/index.js";
 import { buildApp } from "./app.js";
+import { validateEvidenceStorageEnvironment } from "./modules/models/evidence-storage.js";
 
 const config = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -10,6 +11,10 @@ const config = z.object({
   DATABASE_URL: z.string().url(),
   COGNITO_USER_POOL_ID: z.string().optional(),
   COGNITO_CLIENT_ID: z.string().optional(),
+  EVIDENCE_STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
+  EVIDENCE_STORAGE_ROOT: z.string().optional(),
+  EVIDENCE_S3_BUCKET: z.string().optional(),
+  AWS_REGION: z.string().optional(),
 }).superRefine((values, context) => {
   const poolAndClientConfigured = values.COGNITO_USER_POOL_ID && values.COGNITO_CLIENT_ID;
   if (values.NODE_ENV === "production" && !poolAndClientConfigured) {
@@ -17,6 +22,11 @@ const config = z.object({
   }
   if (Boolean(values.COGNITO_USER_POOL_ID) !== Boolean(values.COGNITO_CLIENT_ID)) {
     context.addIssue({ code: "custom", path: ["COGNITO_CLIENT_ID"], message: "Configure both Cognito values or leave both empty" });
+  }
+  try {
+    validateEvidenceStorageEnvironment(values);
+  } catch (error) {
+    context.addIssue({ code: "custom", path: ["EVIDENCE_STORAGE_DRIVER"], message: error instanceof Error ? error.message : "Invalid evidence storage configuration" });
   }
 });
 

@@ -46,6 +46,12 @@ describe("private evidence file persistence and audit", { skip: !testDatabaseUrl
       await assert.rejects(service.uploadEvidenceFile(viewerA, orgA, modelA, versionA, evidenceA, { fileName: "proof.pdf", mimeType: "application/pdf", bytes }), (error) => error instanceof WorkspaceAccessError && error.statusCode === 403);
       await assert.rejects(service.deleteEvidenceFile(viewerA, orgA, modelA, versionA, evidenceA, file.id), (error) => error instanceof WorkspaceAccessError && error.statusCode === 403);
 
+      assert.equal((await service.getOrganizationRetention(ownerA, orgA)).evidenceRetentionDays, 30);
+      assert.equal((await service.updateOrganizationRetention(ownerA, orgA, 180)).evidenceRetentionDays, 180);
+      await assert.rejects(service.updateOrganizationRetention(editorA, orgA, 90), (error) => error instanceof WorkspaceAccessError && error.statusCode === 403);
+      await assert.rejects(service.getOrganizationRetention(ownerB, orgA), (error) => error instanceof WorkspaceAccessError && error.statusCode === 404);
+      await assert.rejects(service.updateOrganizationRetention(ownerA, orgA, 0), (error) => error instanceof WorkspaceAccessError && error.statusCode === 400);
+
       const listed = await service.listModelVersionEvidence(ownerA, orgA, modelA, versionA);
       assert.equal(listed.find((item) => item.id === evidenceA)?.files?.[0]?.sha256, file.sha256);
       const audit = await pool.query("SELECT action, actor_subject FROM audit_events WHERE organization_id = $1 AND entity_id = $2 ORDER BY occurred_at", [orgA, file.id]);
@@ -56,9 +62,29 @@ describe("private evidence file persistence and audit", { skip: !testDatabaseUrl
 
       const deleted = await service.deleteEvidenceFile(editorA, orgA, modelA, versionA, evidenceA, file.id);
       assert.ok(deleted.deletedAt);
+      assert.equal(deleted.purgeAfter.getTime() - deleted.deletedAt.getTime(), 180 * 24 * 60 * 60 * 1000);
       await assert.rejects(service.downloadEvidenceFile(ownerA, orgA, modelA, versionA, evidenceA, file.id), (error) => error instanceof WorkspaceAccessError && error.statusCode === 404);
+      const deletedFiles = await service.listDeletedEvidenceFiles(ownerA, orgA);
+      assert.equal(deletedFiles.length, 1);
+      assert.equal(deletedFiles[0]?.id, file.id);
+      assert.equal(deletedFiles[0]?.purgeAfter?.getTime(), deleted.purgeAfter.getTime());
+      await assert.rejects(service.listDeletedEvidenceFiles(editorA, orgA), (error) => error instanceof WorkspaceAccessError && error.statusCode === 403);
+      await assert.rejects(service.listDeletedEvidenceFiles(ownerB, orgA), (error) => error instanceof WorkspaceAccessError && error.statusCode === 404);
       const finalAudit = await pool.query("SELECT action FROM audit_events WHERE organization_id = $1 AND entity_id = $2 ORDER BY occurred_at", [orgA, file.id]);
       assert.deepEqual(finalAudit.rows.map((row) => row.action), ["evidence.file_uploaded", "evidence.file_downloaded", "evidence.file_deleted"]);
+      await assert.rejects(service.purgeEvidenceFile(editorA, orgA, file.id), (error) => error instanceof WorkspaceAccessError && error.statusCode === 403);
+      await assert.rejects(service.purgeEvidenceFile(ownerB, orgA, file.id), (error) => error instanceof WorkspaceAccessError && error.statusCode === 404);
+      await assert.rejects(service.purgeEvidenceFile(ownerA, orgA, file.id), (error) => error instanceof WorkspaceAccessError && error.statusCode === 409);
+      const purged = await service.purgeEvidenceFile(ownerA, orgA, file.id, new Date(deleted.purgeAfter.getTime() + 1));
+      assert.equal(purged.alreadyPurged, false);
+      assert.ok(purged.purgedAt);
+      assert.equal((await service.purgeEvidenceFile(ownerA, orgA, file.id, new Date(deleted.purgeAfter.getTime() + 1))).alreadyPurged, true);
+      assert.equal((await service.listDeletedEvidenceFiles(ownerA, orgA)).length, 0);
+      const purgedAudit = await pool.query("SELECT action FROM audit_events WHERE organization_id = $1 AND entity_id = $2 ORDER BY occurred_at", [orgA, file.id]);
+      assert.deepEqual(purgedAudit.rows.map((row) => row.action), ["evidence.file_uploaded", "evidence.file_downloaded", "evidence.file_deleted", "evidence.file_purged"]);
+      const retentionAudit = await pool.query("SELECT action, comment FROM audit_events WHERE organization_id = $1 AND entity_type = 'organization_retention_policy'", [orgA]);
+      assert.equal(retentionAudit.rows[0]?.action, "organization.retention_updated");
+      assert.deepEqual(JSON.parse(retentionAudit.rows[0]!.comment), { evidenceRetentionDays: 180 });
     } finally {
       await pool.end();
       await rm(storageRoot, { recursive: true, force: true });

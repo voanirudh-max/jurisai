@@ -5,6 +5,7 @@ import multipart from "@fastify/multipart";
 import Fastify from "fastify";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerWorkspaceRoutes } from "./routes/workspaces.js";
+import { createSafeLoggerOptions } from "./logging.js";
 
 const allowedOrigins = (process.env.WEB_ORIGINS ?? "http://localhost:3000")
   .split(",")
@@ -14,9 +15,7 @@ const allowedOrigins = (process.env.WEB_ORIGINS ?? "http://localhost:3000")
 export function buildApp() {
   const app = Fastify({
     bodyLimit: 1_048_576,
-    logger: {
-      redact: ["req.headers.authorization", "req.headers.cookie", "req.headers.x-jurisai-identity-token", "res.headers.set-cookie"],
-    },
+    logger: createSafeLoggerOptions(),
   });
 
   app.decorateRequest("principal", null);
