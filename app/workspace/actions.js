@@ -116,6 +116,39 @@ export async function transitionDocumentAction(
   redirect(`/workspace?reviewUpdated=${encodeURIComponent(action)}`);
 }
 
+export async function reviewCollaborationAction(organizationId, modelId, modelVersionId, documentId, endpoint, formData) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (![organizationId, modelId, modelVersionId, documentId].every((id) => uuid.test(id))) redirect("/workspace?error=Invalid%20review%20scope.");
+  const targetType = String(formData.get("targetType") ?? "");
+  const targetId = String(formData.get("targetId") ?? "").trim();
+  let body;
+  if (endpoint === "task") body = { targetType, targetId, assigneeSubject: String(formData.get("assigneeSubject") ?? "").trim(), dueOn: String(formData.get("dueOn") ?? "") || undefined };
+  else if (endpoint === "comment") body = { targetType, targetId, body: String(formData.get("body") ?? "").trim(), blocking: formData.get("blocking") === "on", parentCommentId: String(formData.get("parentCommentId") ?? "") || undefined };
+  else if (endpoint === "requirements") body = { requirements: [{ roleKey: String(formData.get("roleKey") ?? "").trim(), requiredCount: Number(formData.get("requiredCount") ?? 1) }] };
+  else body = { roleKey: String(formData.get("roleKey") ?? "").trim(), rationale: String(formData.get("rationale") ?? "").trim() };
+  try {
+    const path = endpoint === "task" ? `/documents/${documentId}/review-tasks` : endpoint === "comment" ? `/documents/${documentId}/review-comments` : endpoint === "requirements" ? `/review-signoff-requirements` : `/review-signoffs`;
+    await backendRequest(`/v1/workspaces/${organizationId}/models/${modelId}/versions/${modelVersionId}${path}`, { method: endpoint === "requirements" ? "PUT" : "POST", body: JSON.stringify(body) });
+  } catch { redirect("/workspace?error=Review%20collaboration%20update%20was%20denied%20or%20could%20not%20be%20completed."); }
+  revalidatePath("/workspace");
+  redirect("/workspace?reviewUpdated=collaboration");
+}
+
+export async function reviewTaskStatusAction(organizationId, modelId, modelVersionId, taskId, formData) {
+  const status = String(formData.get("status") ?? "");
+  try { await backendRequest(`/v1/workspaces/${organizationId}/models/${modelId}/versions/${modelVersionId}/review-tasks/${taskId}`, { method: "PATCH", body: JSON.stringify({ status }) }); }
+  catch { redirect("/workspace?error=Task%20status%20could%20not%20be%20updated."); }
+  revalidatePath("/workspace");
+  redirect("/workspace?reviewUpdated=task");
+}
+
+export async function reviewCommentResolutionAction(organizationId, modelId, modelVersionId, commentId, resolved) {
+  try { await backendRequest(`/v1/workspaces/${organizationId}/models/${modelId}/versions/${modelVersionId}/review-comments/${commentId}/resolution`, { method: "PATCH", body: JSON.stringify({ resolved }) }); }
+  catch { redirect("/workspace?error=Comment%20resolution%20could%20not%20be%20updated."); }
+  revalidatePath("/workspace");
+  redirect("/workspace?reviewUpdated=comment");
+}
+
 export async function attachClaimEvidenceAction(organizationId, modelId, modelVersionId, documentId, claimId, formData) {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const sourceName = String(formData.get("sourceName") ?? "").trim();

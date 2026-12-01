@@ -129,6 +129,13 @@ export function buildReleaseDiff(previous, current) {
   const currentFileKeys = new Set(currentFiles.map(fingerprint));
   const approvalBefore = latestApproval(previous);
   const approvalAfter = latestApproval(current);
+  const collaborationBefore = previous?.documents?.[0]?.collaboration;
+  const collaborationAfter = current?.documents?.[0]?.collaboration;
+  const signoffFingerprint = (item) => `${item.roleKey}\u0000${item.actorSubject}\u0000${item.rationale}`;
+  const previousSignoffs = collaborationBefore?.signoffHistory ?? [];
+  const currentSignoffs = collaborationAfter?.signoffHistory ?? [];
+  const currentSignoffKeys = new Set(currentSignoffs.map(signoffFingerprint));
+  const previousSignoffKeys = new Set(previousSignoffs.map(signoffFingerprint));
   return {
     fromVersion: previous.versionLabel,
     toVersion: current.versionLabel,
@@ -142,6 +149,8 @@ export function buildReleaseDiff(previous, current) {
       currentApprovedAt: isoDate(approvalAfter?.occurredAt),
       changed: (approvalBefore?.comment ?? null) !== (approvalAfter?.comment ?? null),
     },
+    signoffsAdded: currentSignoffs.filter((item) => !previousSignoffKeys.has(signoffFingerprint(item))),
+    signoffsRemoved: previousSignoffs.filter((item) => !currentSignoffKeys.has(signoffFingerprint(item))),
   };
 }
 
@@ -222,6 +231,12 @@ export function buildReviewPackageData({ workspaceName, model, version, document
       comment: event.comment ?? null,
       occurredAt: event.occurredAt ? new Date(event.occurredAt).toISOString() : null,
     })),
+    reviewCollaboration: {
+      tasks: (document.collaboration?.tasks ?? []).map(({ id, targetType, targetId, assigneeSubject, dueOn, status, createdAt, updatedAt }) => ({ id, targetType, targetId, assigneeSubject, dueOn, status, createdAt: isoDate(createdAt), updatedAt: isoDate(updatedAt) })),
+      comments: (document.collaboration?.comments ?? []).map(({ id, targetType, targetId, parentCommentId, body, blocking, resolutionStatus, createdBySubject, createdAt, resolvedBySubject, resolvedAt }) => ({ id, targetType, targetId, parentCommentId, body, blocking, resolutionStatus, createdBySubject, createdAt: isoDate(createdAt), resolvedBySubject, resolvedAt: isoDate(resolvedAt) })),
+      requirements: (document.collaboration?.requirements ?? []).filter((item) => item.requiredCount > 0).map((item) => ({ roleKey: item.roleKey, requiredCount: item.requiredCount, signoffs: item.signoffs.map(({ actorSubject, rationale, signedAt }) => ({ actorSubject, rationale, signedAt: isoDate(signedAt) })) })),
+      signoffHistory: (document.collaboration?.signoffHistory ?? []).map(({ roleKey, actorSubject, rationale, signedAt }) => ({ roleKey, actorSubject, rationale, signedAt: isoDate(signedAt) })),
+    },
     exportNotice: "This package is a workspace snapshot. Claim extraction may omit statements. Evidence links and review labels record workflow activity; they do not establish factual accuracy, legal relevance, or compliance. Raw generation answers are intentionally excluded.",
   };
 }

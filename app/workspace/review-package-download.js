@@ -26,7 +26,7 @@ function quoteText(value) {
 }
 
 function createReviewMarkdown(packageData, exportedAt) {
-  const { workspace, model, document: savedDocument, evidenceSummary, obligationReadiness, evidenceFileManifest, releaseDiff, claims, unlinkedVersionEvidence, reviewHistory, exportNotice } = packageData;
+  const { workspace, model, document: savedDocument, evidenceSummary, obligationReadiness, evidenceFileManifest, releaseDiff, claims, unlinkedVersionEvidence, reviewHistory, reviewCollaboration, exportNotice } = packageData;
   const lines = [
     "# Annex XI Review Package",
     "",
@@ -74,8 +74,20 @@ function createReviewMarkdown(packageData, exportedAt) {
     for (const change of releaseDiff.obligationStatusChanges) lines.push(`- ${change.key}: ${change.from ?? "not present"} → ${change.to ?? "not present"}`);
     for (const file of releaseDiff.evidenceFilesAdded) lines.push(`- File added: ${file.fileName} · SHA-256 ${file.sha256}`);
     for (const file of releaseDiff.evidenceFilesRemoved) lines.push(`- File removed: ${file.fileName} · SHA-256 ${file.sha256}`);
+    for (const signoff of releaseDiff.signoffsAdded) lines.push(`- Sign-off added: ${signoff.roleKey} · ${signoff.actorSubject} · ${signoff.rationale}`);
+    for (const signoff of releaseDiff.signoffsRemoved) lines.push(`- Sign-off removed: ${signoff.roleKey} · ${signoff.actorSubject} · ${signoff.rationale}`);
     lines.push(`- Prior approval rationale: ${releaseDiff.approvalRationale.previous ?? "None"}`, `- Current approval rationale: ${releaseDiff.approvalRationale.current ?? "None"}`);
   } else lines.push("No earlier release is available for comparison.");
+
+  lines.push("", "## Multi-reviewer sign-off history", "");
+  if (reviewCollaboration?.requirements?.length) {
+    for (const requirement of reviewCollaboration.requirements) {
+      lines.push(`- ${requirement.roleKey}: ${requirement.signoffs.length}/${requirement.requiredCount} required sign-offs`);
+      for (const signoff of requirement.signoffs) lines.push(`  - ${signoff.actorSubject} · ${signoff.signedAt ?? "Unknown time"} · ${signoff.rationale}`);
+    }
+  } else lines.push("No sign-off quorum was configured.");
+  for (const task of reviewCollaboration?.tasks ?? []) lines.push(`- Task ${task.targetType}:${task.targetId} · ${task.status} · ${task.assigneeSubject} · due ${task.dueOn ?? "unscheduled"}`);
+  for (const comment of reviewCollaboration?.comments ?? []) lines.push(`- Comment ${comment.targetType}:${comment.targetId} · ${comment.resolutionStatus}${comment.blocking ? " · blocking" : ""} · ${comment.body}`);
 
   lines.push(
     "",

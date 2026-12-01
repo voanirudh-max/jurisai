@@ -131,6 +131,11 @@ export default function SyntheticReviewDemo() {
   const [documentStatus, setDocumentStatus] = useState("draft");
   const [feedback, setFeedback] = useState("");
   const [approvalRationale, setApprovalRationale] = useState("");
+  const [reviewTasks, setReviewTasks] = useState([]);
+  const [reviewComments, setReviewComments] = useState([]);
+  const [requiredSignoffs, setRequiredSignoffs] = useState(["legal", "technical"]);
+  const [signoffs, setSignoffs] = useState([]);
+  const [reviewNote, setReviewNote] = useState("");
   const [conflictNotes, setConflictNotes] = useState({});
   const [error, setError] = useState("");
 
@@ -222,6 +227,24 @@ export default function SyntheticReviewDemo() {
     record("Submitted draft for independent review");
   }
 
+  function addDemoComment(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const body = reviewNote.trim();
+    if (!body) return;
+    const item = { id: `comment-${Date.now()}`, targetType: String(form.get("targetType")), targetId: String(form.get("targetId")), body, blocking: form.get("blocking") === "on", resolved: false, parentId: null, author: "Synthetic reviewer" };
+    setReviewComments((current) => [...current, item]);
+    record("Added anchored review comment", `${item.targetType}:${item.targetId} · ${body}`);
+    setReviewNote("");
+    event.currentTarget.reset();
+  }
+
+  function addDemoSignoff(roleKey) {
+    if (signoffs.some((item) => item.roleKey === roleKey)) return;
+    setSignoffs((current) => [...current, { roleKey, actor: roleKey === "legal" ? "Synthetic legal reviewer" : "Synthetic technical reviewer", rationale: `Reviewed the ${roleKey} materials in this synthetic demo.`, signedAt: new Date().toISOString() }]);
+    record(`Recorded ${roleKey} sign-off`);
+  }
+
   function requestChanges() {
     const note = feedback.trim();
     if (!note) {
@@ -240,9 +263,22 @@ export default function SyntheticReviewDemo() {
       setError("Add an approval rationale before approving.");
       return;
     }
+    const missing = requiredSignoffs.filter((role) => !signoffs.some((item) => item.roleKey === role));
+    if (missing.length) {
+      setError(`Required sign-offs are missing: ${missing.join(", ")}.`);
+      return;
+    }
+    if (reviewComments.some((item) => item.blocking && !item.resolved)) {
+      setError("Resolve all blocking review comments before approval.");
+      return;
+    }
     setError("");
     setDocumentStatus("approved");
     setApprovalRationale("");
+    setReviewTasks([]);
+    setReviewComments([]);
+    setRequiredSignoffs(["legal", "technical"]);
+    setSignoffs([]);
     record("Approved document workflow state", `${rationale}\n\nApproval records a reviewer decision; it does not certify accuracy or legal compliance.`);
   }
 
@@ -506,6 +542,17 @@ export default function SyntheticReviewDemo() {
                 ) : (
                   <div role="status" className="rounded-md border border-hairline bg-bg p-3 text-xs leading-5 text-muted"><span className="font-semibold text-ink">Changes requested.</span> The model team can add or relink synthetic evidence, then resubmit for another review pass.</div>
                 )}
+                <div className="mt-4 border-t border-hairline pt-3">
+                  <h3 className="text-xs font-semibold text-ink">Multi-reviewer sign-off matrix · synthetic</h3>
+                  <p className="mt-1 text-[11px]">{signoffs.length}/{requiredSignoffs.length} required roles signed · {reviewTasks.filter((task) => task.status === "signed_off").length}/{reviewTasks.length} tasks signed off</p>
+                  <div className="mt-2 flex flex-wrap gap-2">{requiredSignoffs.map((roleKey) => <div key={roleKey} className="rounded border border-hairline bg-bg p-2 text-[11px]">{roleKey}: {signoffs.some((item) => item.roleKey === roleKey) ? "signed" : "pending"}{!signoffs.some((item) => item.roleKey === roleKey) && <button type="button" onClick={() => addDemoSignoff(roleKey)} className="ml-2 underline">Record demo sign-off</button>}</div>)}</div>
+                  <form onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const task = { id: `task-${Date.now()}`, targetType: String(form.get("targetType")), targetId: String(form.get("targetId")), assignee: String(form.get("assignee")), dueOn: String(form.get("dueOn")) || null, status: "pending" }; setReviewTasks((items) => [...items, task]); record("Assigned synthetic review task", `${task.targetType}:${task.targetId} to ${task.assignee}`); event.currentTarget.reset(); }} className="mt-3 grid gap-2 sm:grid-cols-4">
+                    <select name="targetType" className="rounded border border-hairline bg-bg p-1 text-[11px]"><option>obligation</option><option>claim</option><option>draft_section</option></select><input name="targetId" required placeholder="Obligation/claim/section" className="rounded border border-hairline bg-bg p-1 text-[11px]" /><select name="assignee" className="rounded border border-hairline bg-bg p-1 text-[11px]"><option>Technical reviewer</option><option>Legal reviewer</option><option>Model owner</option></select><input name="dueOn" type="date" className="rounded border border-hairline bg-bg p-1 text-[11px]" /><button className="w-fit rounded border border-hairline px-2 py-1 text-[11px]">Assign task</button>
+                  </form>
+                  {reviewTasks.map((task) => <div key={task.id} className="mt-2 rounded bg-bg p-2 text-[11px]">{task.targetType}:{task.targetId} · {task.assignee} · {task.dueOn ?? "no due date"} · <select value={task.status} onChange={(event) => { const status = event.target.value; setReviewTasks((items) => items.map((item) => item.id === task.id ? { ...item, status } : item)); record("Changed synthetic review task status", `${task.status} → ${status}`); }} className="rounded border border-hairline bg-surface p-1">{["pending", "in_review", "changes_requested", "signed_off"].map((status) => <option key={status}>{status}</option>)}</select></div>)}
+                  <form onSubmit={addDemoComment} className="mt-3 grid gap-2 sm:grid-cols-3"><select name="targetType" className="rounded border border-hairline bg-bg p-1 text-[11px]"><option>claim</option><option>obligation</option><option>draft_section</option></select><select name="targetId" className="rounded border border-hairline bg-bg p-1 text-[11px]">{claims.map((claim) => <option key={claim.id} value={claim.id}>{claim.section}</option>)}{obligations.map((obligation) => <option key={obligation.key} value={obligation.key}>{obligation.title}</option>)}</select><input value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} required maxLength={2000} placeholder="Add anchored review note" className="rounded border border-hairline bg-bg p-1 text-[11px]" /><label className="flex items-center gap-2 text-[11px]"><input name="blocking" type="checkbox" />Blocking</label><button className="w-fit rounded border border-hairline px-2 py-1 text-[11px]">Add comment</button></form>
+                  {reviewComments.map((comment) => <div key={comment.id} className="mt-2 rounded bg-bg p-2 text-[11px]">{comment.targetType}:{comment.targetId} · {comment.body} · {comment.blocking ? "blocking" : "note"} · {comment.resolved ? "resolved" : "open"}{comment.blocking && <button type="button" onClick={() => { setReviewComments((items) => items.map((item) => item.id === comment.id ? { ...item, resolved: !item.resolved } : item)); record(comment.resolved ? "Reopened synthetic blocker" : "Resolved synthetic blocker"); }} className="ml-2 underline">{comment.resolved ? "Reopen" : "Resolve"}</button>}</div>)}
+                </div>
               </div>
             </section>
 

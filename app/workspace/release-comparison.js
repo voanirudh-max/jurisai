@@ -124,6 +124,11 @@ export function ReleaseComparison({ versions }) {
             </ul>
           ) : <p className="mt-2 text-xs text-muted">No evidence file attachment changes.</p>}
         </section>
+        <section className="sm:col-span-2">
+          <h4 className="text-xs font-semibold text-ink">Reviewer sign-off changes ({releaseDiff?.signoffsAdded.length ?? 0} added · {releaseDiff?.signoffsRemoved.length ?? 0} removed)</h4>
+          {[...(releaseDiff?.signoffsAdded ?? []).map((item) => ({ ...item, change: "Added" })), ...(releaseDiff?.signoffsRemoved ?? []).map((item) => ({ ...item, change: "Removed" }))].map((item, index) => <p key={`${item.change}-${item.roleKey}-${item.actorSubject}-${index}`} className="mt-1 text-xs text-muted">{item.change}: {item.roleKey} · {item.actorSubject} · {item.signedAt ? new Date(item.signedAt).toLocaleString() : "time unavailable"}</p>)}
+          {!releaseDiff?.signoffsAdded.length && !releaseDiff?.signoffsRemoved.length && <p className="mt-1 text-xs text-muted">No sign-off changes.</p>}
+        </section>
       </div>
       <p className="mt-3 rounded border border-hairline bg-surface p-2 text-xs leading-5 text-muted">
         Approval rationale: {releaseDiff?.approvalRationale.previous ?? "No prior approval rationale"} → {releaseDiff?.approvalRationale.current ?? "No current approval rationale"}{releaseDiff?.approvalRationale.changed ? " · changed" : " · unchanged"}

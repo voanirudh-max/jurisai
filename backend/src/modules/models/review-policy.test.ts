@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   resolveReviewTransition,
+  resolveReviewTaskTransition,
   WorkspaceAccessError,
 } from "./review-policy.js";
 
@@ -164,5 +165,18 @@ describe("document review API permissions", () => {
         error.statusCode === 409 &&
         error.message === "invalid_document_transition",
     );
+  });
+});
+
+describe("review task transition permissions", () => {
+  const assignee = { actorSubject: "reviewer-1", assigneeSubject: "reviewer-1" };
+  it("allows assigned reviewers to progress and sign off a task", () => {
+    assert.equal(resolveReviewTaskTransition({ ...assignee, role: "reviewer", fromStatus: "pending", toStatus: "in_review" }), "in_review");
+    assert.equal(resolveReviewTaskTransition({ ...assignee, role: "reviewer", fromStatus: "in_review", toStatus: "signed_off" }), "signed_off");
+  });
+  it("blocks unassigned users, editors signing off, and invalid transitions", () => {
+    assert.throws(() => resolveReviewTaskTransition({ role: "viewer", actorSubject: "viewer", assigneeSubject: "reviewer-1", fromStatus: "pending", toStatus: "in_review" }), /review_task_assignee_required/);
+    assert.throws(() => resolveReviewTaskTransition({ role: "editor", actorSubject: "editor", assigneeSubject: "reviewer-1", fromStatus: "in_review", toStatus: "signed_off" }), /reviewer_signoff_required/);
+    assert.throws(() => resolveReviewTaskTransition({ ...assignee, role: "reviewer", fromStatus: "pending", toStatus: "signed_off" }), /invalid_review_task_transition/);
   });
 });

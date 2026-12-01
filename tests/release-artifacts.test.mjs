@@ -6,12 +6,12 @@ import { buildReviewPackageData } from "../app/workspace/review-package-data.js"
 const previous = {
   versionLabel: "2.0",
   obligations: [{ key: "architecture_design", title: "Architecture", section: "Annex XI 1.2(b)", status: "in_progress", assigneeSubject: "editor-a", blockers: ["evidence_missing"], claims: [{ claimId: "arch-claim" }] }],
-  documents: [{ versionNumber: 1, status: "approved", content: { markdown: "Architecture claim." }, claims: [{ claimId: "arch-claim", claimText: "Architecture claim.", section: "Architecture" }], evidence: [], availableEvidence: [], audit: [{ action: "approve", comment: "Prior rationale", occurredAt: "2026-11-01T00:00:00.000Z" }] }],
+  documents: [{ versionNumber: 1, status: "approved", content: { markdown: "Architecture claim." }, claims: [{ claimId: "arch-claim", claimText: "Architecture claim.", section: "Architecture" }], evidence: [], availableEvidence: [], collaboration: { signoffHistory: [{ roleKey: "legal", actorSubject: "counsel-a", rationale: "Prior review", signedAt: "2026-11-01T00:00:00.000Z" }] }, audit: [{ action: "approve", comment: "Prior rationale", occurredAt: "2026-11-01T00:00:00.000Z" }] }],
 };
 const current = {
   versionLabel: "2.1",
   obligations: [{ key: "architecture_design", title: "Architecture", section: "Annex XI 1.2(b)", status: "ready_for_review", assigneeSubject: "reviewer-a", claimCount: 1, evidenceCount: 1, evidenceFileCount: 1, blockers: [], claims: [{ claimId: "arch-claim" }] }],
-  documents: [{ versionNumber: 2, status: "approved", content: { markdown: "Architecture claim." }, claims: [{ claimId: "arch-claim", claimText: "Architecture claim.", section: "Architecture" }], evidence: [{ claimId: "arch-claim", evidenceId: "evidence-1", sourceName: "Architecture note", sourceLocation: "Section 2", reviewStatus: "reviewed", files: [{ id: "file-1", fileName: "architecture.pdf", mimeType: "application/pdf", byteSize: 24, sha256: "a".repeat(64), uploadedBySubject: "editor-a", uploadedAt: "2026-11-29T10:00:00.000Z", storageKey: "must-never-export" }] }], availableEvidence: [], audit: [{ action: "approve", comment: "Updated rationale after checksum review", occurredAt: "2026-11-30T00:00:00.000Z" }] }],
+  documents: [{ versionNumber: 2, status: "approved", content: { markdown: "Architecture claim." }, claims: [{ claimId: "arch-claim", claimText: "Architecture claim.", section: "Architecture" }], evidence: [{ claimId: "arch-claim", evidenceId: "evidence-1", sourceName: "Architecture note", sourceLocation: "Section 2", reviewStatus: "reviewed", files: [{ id: "file-1", fileName: "architecture.pdf", mimeType: "application/pdf", byteSize: 24, sha256: "a".repeat(64), uploadedBySubject: "editor-a", uploadedAt: "2026-11-29T10:00:00.000Z", storageKey: "must-never-export" }] }], availableEvidence: [], collaboration: { tasks: [{ id: "task-1", targetType: "claim", targetId: "arch-claim", assigneeSubject: "reviewer-a", status: "signed_off", dueOn: "2026-12-01", createdAt: "2026-11-28T00:00:00.000Z", updatedAt: "2026-11-30T00:00:00.000Z" }], comments: [{ id: "comment-1", targetType: "claim", targetId: "arch-claim", parentCommentId: null, body: "Source verified", blocking: true, resolutionStatus: "resolved", createdBySubject: "reviewer-a", createdAt: "2026-11-29T00:00:00.000Z", resolvedBySubject: "reviewer-a", resolvedAt: "2026-11-30T00:00:00.000Z" }], requirements: [{ roleKey: "legal", requiredCount: 1, signoffs: [{ actorSubject: "counsel-a", rationale: "Reviewed updated source", signedAt: "2026-11-30T00:00:00.000Z" }] }], signoffHistory: [{ roleKey: "legal", actorSubject: "counsel-a", rationale: "Reviewed updated source", signedAt: "2026-11-30T00:00:00.000Z" }, { roleKey: "technical", actorSubject: "engineer-a", rationale: "Reviewed architecture", signedAt: "2026-11-30T01:00:00.000Z" }] }, audit: [{ action: "approve", comment: "Updated rationale after checksum review", occurredAt: "2026-11-30T00:00:00.000Z" }] }],
 };
 
 test("release review package includes obligation readiness and a safe evidence file manifest", () => {
@@ -30,6 +30,12 @@ test("release review package includes obligation readiness and a safe evidence f
   assert.equal(data.obligationReadiness.items[0].assignee, "reviewer-a");
   assert.deepEqual(data.obligationReadiness.openBlockers, []);
   assert.equal(data.evidenceFileManifest.length, 1);
+  assert.equal(data.reviewCollaboration.tasks[0].status, "signed_off");
+  assert.equal(data.reviewCollaboration.comments[0].resolutionStatus, "resolved");
+  assert.equal(data.reviewCollaboration.requirements[0].signoffs[0].actorSubject, "counsel-a");
+  assert.equal(data.releaseDiff.signoffsAdded.length, 2);
+  assert.equal(data.releaseDiff.signoffsRemoved.length, 1);
+  assert.ok(data.releaseDiff.signoffsAdded.some((item) => item.roleKey === "technical"));
   assert.deepEqual(data.evidenceFileManifest[0], {
     fileId: "file-1", evidenceId: "evidence-1", sourceName: "Architecture note", fileName: "architecture.pdf", mimeType: "application/pdf", byteSize: 24, sha256: "a".repeat(64), uploadedBy: "editor-a", uploadedAt: "2026-11-29T10:00:00.000Z", linkedClaimIds: ["arch-claim"], linkedObligationKeys: ["architecture_design"],
   });
