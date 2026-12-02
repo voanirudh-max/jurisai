@@ -13,7 +13,7 @@
    ORDER BY migration_id;
    ```
 
-5. Confirm `0016_multi_reviewer_signoff` is present, then deploy the API service. Stop on a checksum mismatch; do not edit old migration records or SQL to force the runner through.
+5. Confirm all 17 migrations from `0001` through `0017_workspace_member_directory` are present, then deploy the API service. Stop on a checksum mismatch; do not edit old migration records or SQL to force the runner through.
 
 For a local rehearsal, use a newly created throwaway database and `DATABASE_URL=<throwaway-url> npm run db:migrate` in `backend/`. Drop only that throwaway database after recording the result.
 
@@ -31,4 +31,4 @@ For a local rehearsal, use a newly created throwaway database and `DATABASE_URL=
 - Keys are UUID-only and start with the organization ID. The API never returns a storage key. Do not enable public websites, public ACLs, or customer-facing presigned URLs.
 - The task role must allow object reads/writes and version enumeration/deletion. Purge removes every object version and delete marker for that exact key, so a purge is an irreversible destruction event and is audit logged.
 - Organization owners set an evidence retention window from 1 to 3,650 days (default 30). File deletion is a soft delete; owner purge becomes eligible only after that many days. The API returns `purgeAfter` and rejects early purge attempts.
-- Run `cd backend && npm run verify:ap-south-1` after environment configuration. It checks the caller identity, Cognito pool/client, bucket region/versioning/encryption/public-access block, PostgreSQL connectivity, and migrations 0001–0016 without printing secret values.
+- Run `cd backend && npm run verify:ap-south-1` after environment configuration. It checks the caller identity, Cognito pool/client, bucket region/versioning/encryption/public-access block, PostgreSQL connectivity, and all 17 migrations (0001–0017) without printing secret values.
