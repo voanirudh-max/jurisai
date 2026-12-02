@@ -1,4 +1,5 @@
 import { reviewCollaborationAction, reviewCommentResolutionAction, reviewTaskStatusAction } from "./actions.js";
+import { getAssignableWorkspaceMembers } from "./review-collaboration-data.js";
 
 const TARGET_TYPES = ["obligation", "claim", "draft_section"];
 
@@ -8,6 +9,7 @@ export default function ReviewCollaboration({ organizationId, modelId, versionId
   const tasks = collaboration?.tasks ?? [];
   const comments = collaboration?.comments ?? [];
   const requirements = (collaboration?.requirements ?? []).filter((item) => item.requiredCount > 0);
+  const assignableMembers = getAssignableWorkspaceMembers(members);
   return <section className="mt-4 rounded-md border border-hairline bg-surface p-3 text-xs text-muted" aria-label="Multi-reviewer sign-off and collaboration">
     <h4 className="font-semibold text-ink">Reviewer tasks & sign-off</h4>
     <p className="mt-1">{tasks.filter((item) => item.status === "signed_off").length}/{tasks.length} tasks signed off · {requirements.filter((item) => item.signoffs.length >= item.requiredCount).length}/{requirements.length} required sign-off roles complete</p>
@@ -18,7 +20,7 @@ export default function ReviewCollaboration({ organizationId, modelId, versionId
     {canAssign && <form action={reviewCollaborationAction.bind(null, organizationId, modelId, versionId, documentId, "task")} className="mt-3 grid gap-2 sm:grid-cols-2">
       <label>Item type<select name="targetType" className="mt-1 block w-full rounded border border-hairline bg-bg p-1">{TARGET_TYPES.map((type) => <option key={type}>{type}</option>)}</select></label>
       <label>Item ID<input name="targetId" required maxLength={120} className="mt-1 block w-full rounded border border-hairline bg-bg p-1" placeholder="Obligation, claim, or section ID" /></label>
-      <label>Assign to<select name="assigneeSubject" required className="mt-1 block w-full rounded border border-hairline bg-bg p-1">{members.map((member) => <option key={member.subject} value={member.subject}>{member.subject} · {member.role}</option>)}</select></label>
+      <label>Assign to<select name="assigneeSubject" required disabled={!assignableMembers.length} className="mt-1 block w-full rounded border border-hairline bg-bg p-1">{assignableMembers.length ? assignableMembers.map((member) => <option key={member.subject} value={member.subject}>{member.subject} · {member.role}</option>) : <option value="">No workspace members available</option>}</select></label>
       <label>Due date<input name="dueOn" type="date" className="mt-1 block w-full rounded border border-hairline bg-bg p-1" /></label>
       <button className="w-fit rounded border border-hairline px-2 py-1">Assign review task</button>
     </form>}

@@ -52,6 +52,13 @@ async function getMembership(
   return membership;
 }
 
+async function enableWorkspaceMemberDirectory(
+  tx: Parameters<Parameters<typeof withUserContext>[1]>[0],
+  organizationId: string,
+) {
+  await tx.execute(sql`select set_config('app.workspace_member_read_organization', ${organizationId}, true)`);
+}
+
 async function assertModelAccess(
   tx: Parameters<Parameters<typeof withUserContext>[1]>[0],
   userSubject: string,
@@ -231,6 +238,7 @@ export async function createModelVersion(
 export async function listWorkspaceMembers(userSubject: string, organizationId: string) {
   return withUserContext(userSubject, async (tx) => {
     await getMembership(tx, userSubject, organizationId);
+    await enableWorkspaceMemberDirectory(tx, organizationId);
     return tx.select({ subject: organizationMemberships.userSubject, role: organizationMemberships.role })
       .from(organizationMemberships)
       .where(eq(organizationMemberships.organizationId, organizationId))
@@ -440,6 +448,7 @@ export async function updateAnnexXIObligation(
   return withUserContext(userSubject, async (contextTx) => {
     const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
     if (membership.role === "viewer") throw new WorkspaceAccessError(403, "insufficient_role");
+    await enableWorkspaceMemberDirectory(contextTx, organizationId);
     const [version] = await contextTx.select({ id: modelVersions.id }).from(modelVersions).where(and(
       eq(modelVersions.id, modelVersionId), eq(modelVersions.organizationId, organizationId), eq(modelVersions.modelId, modelId),
     )).limit(1);
@@ -1492,6 +1501,7 @@ export async function createReviewTask(userSubject: string, organizationId: stri
   return withUserContext(userSubject, async (contextTx) => {
     const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
     requireEditor(membership.role);
+    await enableWorkspaceMemberDirectory(contextTx, organizationId);
     return contextTx.transaction(async (tx) => {
       const [version] = await tx.select({ id: modelVersions.id }).from(modelVersions).where(and(eq(modelVersions.id, modelVersionId), eq(modelVersions.organizationId, organizationId), eq(modelVersions.modelId, modelId))).limit(1);
       if (!version) throw new WorkspaceAccessError(404, "model_version_not_found");

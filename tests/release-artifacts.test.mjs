@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReleaseDiff } from "../app/workspace/review-package-data.js";
 import { buildReviewPackageData } from "../app/workspace/review-package-data.js";
+import { buildReviewPackageArtifacts } from "../app/workspace/review-package-export.js";
 
 const previous = {
   versionLabel: "2.0",
@@ -52,4 +53,30 @@ test("release diff identifies obligation, file, and approval rationale changes",
   assert.equal(diff.approvalRationale.previous, "Prior rationale");
   assert.equal(diff.approvalRationale.current, "Updated rationale after checksum review");
   assert.equal(diff.approvalRationale.changed, true);
+});
+
+test("review package download artifacts contain the saved Markdown and safe JSON manifest", () => {
+  const data = buildReviewPackageData({
+    workspaceName: "Synthetic Org",
+    model: { name: "Northstar / Foundation", providerName: "Example" },
+    version: { versionLabel: "2.1", releaseDate: "2026-11-30" },
+    document: current.documents[0],
+    obligations: current.obligations,
+    previousRelease: previous,
+  });
+  const artifacts = buildReviewPackageArtifacts(data, "2026-12-02T00:00:00.000Z");
+  assert.deepEqual(artifacts.map(({ filename, mimeType }) => ({ filename, mimeType })), [
+    { filename: "JurisAI_Northstar_Foundation_v2.1_Annex_XI_v2_review.md", mimeType: "text/markdown;charset=utf-8" },
+    { filename: "JurisAI_Northstar_Foundation_v2.1_Annex_XI_v2_manifest.json", mimeType: "application/json;charset=utf-8" },
+  ]);
+  assert.match(artifacts[0].content, /# Annex XI Review Package/);
+  assert.match(artifacts[0].content, /## Annex XI obligation readiness/);
+  assert.match(artifacts[0].content, /SHA-256/);
+  assert.match(artifacts[0].content, /Multi-reviewer sign-off history/);
+  assert.match(artifacts[0].content, /Updated rationale after checksum review/);
+  const manifest = JSON.parse(artifacts[1].content);
+  assert.equal(manifest.exportedAt, "2026-12-02T00:00:00.000Z");
+  assert.equal(manifest.evidenceFileManifest[0].fileName, "architecture.pdf");
+  assert.equal(JSON.stringify(manifest).includes("must-never-export"), false);
+  assert.equal(JSON.stringify(manifest).includes("storageKey"), false);
 });
