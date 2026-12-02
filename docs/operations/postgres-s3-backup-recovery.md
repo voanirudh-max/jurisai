@@ -7,7 +7,7 @@ Complete a recovery drill before any customer data is accepted. The service depe
 - Keep RDS automated backups and point-in-time recovery enabled, encrypted with the approved KMS key, and retained according to the data policy.
 - Take a manual snapshot before migrations and material infrastructure changes. Restrict snapshot sharing/copy permissions to the production account.
 - For an additional logical backup, run `pg_dump --format=custom --no-owner --no-acl "$DATABASE_URL"` from an approved operator host and write it only to an encrypted, access-controlled backup destination. Never put the URL or dump in logs, shell history, or an unencrypted workstation directory.
-- Periodically restore a snapshot/PITR copy into an isolated private subnet. Verify all 17 migrations (0001–0017), tenant RLS, representative model/evidence metadata, review sign-off history, and API readiness before considering a restore complete.
+- Periodically restore a snapshot/PITR copy into an isolated private subnet. Verify all 18 migrations (0001–0018), tenant RLS, representative model/evidence metadata, review sign-off history, and API readiness before considering a restore complete.
 
 ## S3 evidence protection
 

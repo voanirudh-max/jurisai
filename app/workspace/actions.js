@@ -26,6 +26,19 @@ export async function createWorkspaceAction(formData) {
   redirect("/workspace?created=1");
 }
 
+export async function loadComplianceDemoPackAction(formData) {
+  if (!isAuthConfigured()) redirect("/login");
+  const packId = String(formData.get("packId") ?? "");
+  if (!["gpai-annex-xi", "annex-xii-downstream", "annex-iv-high-risk"].includes(packId)) redirect("/workspace?error=Choose%20a%20valid%20demo%20pack.");
+  try {
+    await backendRequest("/v1/workspaces/demo-packs", { method: "POST", body: JSON.stringify({ packId }) });
+  } catch (error) {
+    redirect(`/workspace?error=${encodeURIComponent(error instanceof Error ? error.message : "Could not load demo pack.")}`);
+  }
+  revalidatePath("/workspace");
+  redirect("/workspace?demoPackLoaded=1");
+}
+
 export async function createModelAction(organizationId, formData) {
   const name = String(formData.get("name") ?? "").trim();
   const providerName = String(formData.get("providerName") ?? "").trim();

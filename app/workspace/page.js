@@ -18,6 +18,7 @@ import {
   deleteEvidenceFileAction,
   reviewExtractedFactAction,
   generateEvidenceDraftSectionsAction,
+  loadComplianceDemoPackAction,
 } from "./actions";
 import { InvitationForm } from "./invitation-form";
 import { EvidenceCoverage, summarizeEvidenceCoverage } from "./evidence-coverage";
@@ -27,6 +28,8 @@ import { buildReviewPackageData } from "./review-package-data";
 import { AnnexXIWorkboard } from "./annex-xi-workboard";
 import { EvidenceDrafting } from "./evidence-drafting";
 import ReviewCollaboration from "./review-collaboration";
+import { DemoPackPicker } from "./demo-pack-picker";
+import { DemoWalkthrough } from "./demo-walkthrough";
 
 export const dynamic = "force-dynamic";
 
@@ -91,14 +94,16 @@ export default async function WorkspacePage({ searchParams }) {
           <p className="mt-1 text-sm font-medium">{session.user.email ?? session.user.name ?? "JurisAI user"}</p>
           <p className="mt-3 text-sm leading-6 text-muted">Workspace records are managed by the JurisAI API and stored in its PostgreSQL database.</p>
           {isLocalDevAuthEnabled() && <form action={switchLocalPersonaAction} className="mt-4 flex flex-wrap items-end gap-2">
-            <label className="text-xs text-muted">Local persona
-              <select name="role" defaultValue={session.user.devRole ?? "owner"} className="mt-1 block rounded border border-hairline bg-bg px-2 py-1.5 text-sm text-ink">
-                <option value="owner">Owner</option><option value="editor">Editor</option><option value="reviewer">Reviewer</option><option value="viewer">Viewer</option>
+            <label className="text-xs text-muted">Demo persona
+              <select name="persona" defaultValue={session.user.devPersona ?? session.user.devRole ?? "owner"} className="mt-1 block rounded-full border border-hairline bg-bg px-3 py-1.5 text-sm text-ink">
+                <option value="editor">Lead AI Engineer</option><option value="reviewer">EU Compliance Officer</option><option value="counsel">External Counsel</option><option value="owner">Workspace Owner</option><option value="viewer">Read-only Viewer</option>
               </select>
             </label>
             <button className="rounded border border-hairline px-3 py-1.5 text-xs font-medium">Switch persona</button>
             <span className="text-[11px] text-dim">Local-only seeded account</span>
           </form>}
+          {isLocalDevAuthEnabled() && <DemoPackPicker action={loadComplianceDemoPackAction} />}
+          <DemoWalkthrough hasPack={Boolean(params?.demoPackLoaded)} />
         </section>
 
         {params?.error && <p role="alert" className="mt-5 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{params.error}</p>}
@@ -189,7 +194,7 @@ export default async function WorkspacePage({ searchParams }) {
                                           return (
                                             <li key={document.id} className="rounded-md border border-hairline bg-surface p-3">
                                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                                <span className="font-semibold text-ink">Annex XI · draft v{document.versionNumber}</span>
+                                                <span className="font-semibold text-ink">{({ annex_xi: "Annex XI", annex_xii: "Annex XII", annex_iv: "Annex IV" })[document.documentType] ?? "Technical file"} · draft v{document.versionNumber}</span>
                                                 <span className="rounded-full border border-hairline px-2 py-1 capitalize text-ink">{document.status.replaceAll("_", " ")}</span>
                                               </div>
                                               <p className="mt-2 whitespace-pre-wrap leading-5">{preview}</p>

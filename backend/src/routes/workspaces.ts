@@ -42,7 +42,7 @@ import {
   configureReviewSignoffs,
   recordReviewSignoff,
 } from "../modules/models/service.js";
-import { ANNEX_XI_OBLIGATIONS, type AnnexXIObligationKey } from "../modules/models/annex-xi-obligations.js";
+import { createComplianceDemoPack, COMPLIANCE_DEMO_PACKS } from "../modules/models/compliance-demo-packs.js";
 import { compareDraftProvenance } from "../modules/models/evidence-ingestion.js";
 import {
   createWorkspaceForUser,
@@ -55,6 +55,7 @@ import {
   listWorkspaceInvitations,
   revokeWorkspaceInvitation,
 } from "../modules/workspaces/invitations.js";
+import { localDevAuthEnabled } from "../auth/local-dev.js";
 
 const createWorkspaceBody = z
   .object({ name: z.string().trim().min(1).max(160) })
@@ -96,7 +97,7 @@ const reviewCommentBody = reviewTarget.extend({ body: z.string().trim().min(1).m
 const reviewCommentResolutionBody = z.object({ resolved: z.boolean() }).strict();
 const signoffRequirementsBody = z.object({ requirements: z.array(z.object({ roleKey: z.string().regex(/^[a-z][a-z0-9_-]{0,79}$/), requiredCount: z.number().int().min(1).max(20) }).strict()).max(20) }).strict();
 const signoffBody = z.object({ roleKey: z.string().regex(/^[a-z][a-z0-9_-]{0,79}$/), rationale: z.string().trim().min(1).max(2000) }).strict();
-const obligationParams = versionParams.extend({ obligationKey: z.enum(ANNEX_XI_OBLIGATIONS.map((item) => item.key) as [string, ...string[]]) });
+const obligationParams = versionParams.extend({ obligationKey: z.string().regex(/^[a-z][a-z0-9_-]{0,79}$/) });
 const obligationQuery = z.object({ documentId: z.string().uuid().optional() });
 const obligationUpdateBody = z.object({
   documentId: z.string().uuid().optional(),
@@ -123,6 +124,8 @@ const createModelVersionBody = z
   .strict();
 const documentTypeSchema = z.enum([
   "annex_xi",
+  "annex_xii",
+  "annex_iv",
   "model_card",
   "risk_assessment",
 ]);
@@ -166,6 +169,21 @@ const MAX_GENERATION_METADATA_BYTES = 8 * 1024;
 export async function registerWorkspaceRoutes(
   app: FastifyInstance,
 ): Promise<void> {
+  app.get("/v1/workspaces/demo-packs", { preHandler: authenticate }, async (_request, reply) => {
+    if (!localDevAuthEnabled()) return reply.code(404).send({ error: "not_found" });
+    return COMPLIANCE_DEMO_PACKS;
+  });
+  app.post("/v1/workspaces/demo-packs", { preHandler: authenticate }, async (request, reply) => {
+    if (!localDevAuthEnabled()) return reply.code(404).send({ error: "not_found" });
+    const body = z.object({ packId: z.string().min(1).max(80), name: z.string().trim().max(160).optional() }).strict().safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "invalid_request" });
+    try { return reply.code(201).send(await createComplianceDemoPack(request.principal!.subject, body.data.packId, body.data.name)); }
+    catch (error) {
+      if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message });
+      if (error instanceof Error && error.message.startsWith("demo_pack_")) return reply.code(error.message === "demo_pack_not_found" ? 404 : 403).send({ error: error.message });
+      throw error;
+    }
+  });
   app.get("/v1/workspaces/:organizationId/retention", { preHandler: authenticate }, async (request, reply) => {
     const params = organizationParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: "invalid_request" });
@@ -306,7 +324,7 @@ export async function registerWorkspaceRoutes(
       const body = obligationUpdateBody.safeParse(request.body);
       if (!params.success || !body.success) return reply.code(400).send({ error: "invalid_request" });
       try {
-        return await updateAnnexXIObligation(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, params.data.obligationKey as AnnexXIObligationKey, body.data);
+        return await updateAnnexXIObligation(request.principal!.subject, params.data.organizationId, params.data.modelId, params.data.modelVersionId, params.data.obligationKey, body.data);
       } catch (error) {
         if (error instanceof WorkspaceAccessError) return reply.code(error.statusCode).send({ error: error.message });
         throw error;
@@ -566,7 +584,7 @@ export async function registerWorkspaceRoutes(
         if (currentIndex < 0) return reply.code(404).send({ error: "model_version_not_found" });
 
         const loadSnapshot = async (version: (typeof versions)[number]) => {
-          const documents = await listDocuments(subject, organizationId, modelId, version.id, "annex_xi");
+          const documents = await listDocuments(subject, organizationId, modelId, version.id);
           const [availableEvidence, obligations, evidenceDrafting] = await Promise.all([
             listModelVersionEvidence(subject, organizationId, modelId, version.id),
             listAnnexXIObligations(subject, organizationId, modelId, version.id, documents[0]?.id),

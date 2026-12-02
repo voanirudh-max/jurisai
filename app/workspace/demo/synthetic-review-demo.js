@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ReviewPackageDownload } from "../review-package-download";
 import { buildReviewPackageData } from "../review-package-data";
+import { DemoWalkthrough } from "../demo-walkthrough";
 
 const INITIAL_CLAIMS = [
   {
@@ -86,6 +87,22 @@ const INITIAL_EXTRACTED_FACTS = [
   { id: "fact-compute", fileId: "training-log", fileName: "Example training run summary.txt", sha256: "c".repeat(64), text: "The final pre-training run used 2,400 H100 GPUs for 21 days.", lineNumber: 8, sourceOffset: 301, endOffset: 361, obligationKey: "compute_training", confidence: 0.8, reviewStatus: "pending" },
 ];
 
+const DEMO_PACKS = [
+  { id: "gpai-annex-xi", label: "Annex XI", law: "Article 53(1)(a) · Annex XI §1", title: "GPAI Model Dossier", description: "Architecture, training provenance, compute, energy, and an intentional bias-methodology gap.", data: { claims: INITIAL_CLAIMS, evidence: INITIAL_EVIDENCE, facts: INITIAL_EXTRACTED_FACTS, obligations: INITIAL_OBLIGATIONS, gap: "bias_detection_methodology" } },
+  { id: "annex-xii-downstream", label: "Annex XII", law: "Article 53(1)(b) · Annex XII", title: "Downstream Deployer Disclosure", description: "Integration specifications, capability boundaries, formats, and IP-safe disclosure limits.", gap: null, data: {
+    claims: [{ id: "integration", section: "1. Integration", text: "Synthetic service accepts UTF-8 text up to 32,000 tokens through a versioned HTTPS API.", sourceAnchor: "Synthetic integration specification · section 1", evidenceIds: [] }, { id: "limits", section: "2. Capabilities and limitations", text: "The model generates text summaries and may omit context; human review is required for consequential use.", sourceAnchor: "Synthetic capabilities note · section 2", evidenceIds: [] }],
+    evidence: [{ id: "api-spec", name: "Synthetic integration specification", location: "Section 1 · API limits", excerpt: "Versioned HTTPS API; UTF-8 text; maximum 32,000 tokens.", reviewStatus: "unreviewed", rationale: "", claimId: null }, { id: "capability-note", name: "Synthetic capabilities note", location: "Section 2 · Limitations", excerpt: "Text summaries can omit context; human review is needed for consequential use.", reviewStatus: "unreviewed", rationale: "", claimId: null }],
+    facts: [{ id: "fact-api", fileId: "api-spec", fileName: "integration-spec.md", sha256: "d".repeat(64), text: "Versioned HTTPS API accepts UTF-8 text up to 32,000 tokens.", lineNumber: 2, sourceOffset: 44, endOffset: 102, obligationKey: "architecture_design", confidence: 0.8, reviewStatus: "pending" }, { id: "fact-limits", fileId: "capability-note", fileName: "capabilities.md", sha256: "e".repeat(64), text: "Text summaries may omit context and require human review for consequential use.", lineNumber: 2, sourceOffset: 38, endOffset: 115, obligationKey: "model_overview", confidence: 0.8, reviewStatus: "pending" }],
+    obligations: [{ key: "model_overview", section: "Annex XII §1", title: "General model description", status: "in_progress", assignee: "Provider team", claimIds: ["limits"] }, { key: "architecture_design", section: "Annex XII §1", title: "Integration specifications", status: "in_progress", assignee: "Provider team", claimIds: ["integration"] }, { key: "evaluation_testing", section: "Annex XII §1", title: "Capabilities and limitations", status: "missing", assignee: "", claimIds: ["limits"] }, { key: "risk_management", section: "Article 53(1)(b) · Annex XII", title: "IP-safe disclosure limits", status: "missing", assignee: "", claimIds: [] }],
+  } },
+  { id: "annex-iv-high-risk", label: "Annex IV", law: "Article 11 · Annex IV", title: "High-Risk SaaS Technical File", description: "Human oversight controls, accuracy evaluation, and post-market monitoring plan.", gap: null, data: {
+    claims: [{ id: "oversight", section: "2. Human oversight", text: "Operators can inspect source references and escalate low-confidence outputs for review.", sourceAnchor: "Synthetic oversight note · section 2", evidenceIds: [] }, { id: "accuracy", section: "3. Accuracy evaluation", text: "The synthetic evaluation set achieved 0.91 macro-F1 across its illustrative test split.", sourceAnchor: "Synthetic evaluation report · section 3", evidenceIds: [] }, { id: "monitoring", section: "4. Post-market monitoring", text: "Monthly drift review and incident triage are planned for the fictional service.", sourceAnchor: "Synthetic monitoring plan · section 4", evidenceIds: [] }],
+    evidence: [{ id: "oversight-note", name: "Synthetic oversight note", location: "Section 2 · Operator controls", excerpt: "Operators inspect source references and escalate low-confidence outputs.", reviewStatus: "unreviewed", rationale: "", claimId: null }, { id: "evaluation-report", name: "Synthetic evaluation report", location: "Rows 1–3 · Evaluation metrics", excerpt: "Illustrative macro-F1 0.91 on a synthetic holdout set.", reviewStatus: "unreviewed", rationale: "", claimId: null }, { id: "monitoring-plan", name: "Synthetic monitoring plan", location: "Section 4 · Monitoring cadence", excerpt: "Monthly drift review and incident triage are planned.", reviewStatus: "unreviewed", rationale: "", claimId: null }],
+    facts: [{ id: "fact-oversight", fileId: "oversight-note", fileName: "oversight.md", sha256: "f".repeat(64), text: "Operators can inspect source references and escalate low-confidence outputs.", lineNumber: 2, sourceOffset: 40, endOffset: 115, obligationKey: "risk_management", confidence: 0.8, reviewStatus: "pending" }, { id: "fact-accuracy", fileId: "evaluation-report", fileName: "evaluation.csv", sha256: "1".repeat(64), text: "Synthetic evaluation macro-F1 is 0.91.", lineNumber: 2, sourceOffset: 14, endOffset: 35, obligationKey: "evaluation_testing", confidence: 0.95, reviewStatus: "pending" }, { id: "fact-monitoring", fileId: "monitoring-plan", fileName: "monitoring.md", sha256: "2".repeat(64), text: "Monthly drift review and incident triage are planned.", lineNumber: 2, sourceOffset: 36, endOffset: 89, obligationKey: "cybersecurity", confidence: 0.8, reviewStatus: "pending" }],
+    obligations: [{ key: "model_overview", section: "Annex IV §1", title: "System purpose and design", status: "in_progress", assignee: "System team", claimIds: [] }, { key: "risk_management", section: "Annex IV §2", title: "Human oversight controls", status: "in_progress", assignee: "System team", claimIds: ["oversight"] }, { key: "evaluation_testing", section: "Annex IV §3", title: "Accuracy evaluation", status: "in_progress", assignee: "Evaluation team", claimIds: ["accuracy"] }, { key: "cybersecurity", section: "Article 11 · Annex IV", title: "Post-market monitoring plan", status: "missing", assignee: "", claimIds: ["monitoring"] }],
+  } },
+];
+
 function evidenceStatusLabel(status) {
   if (status === "reviewed") return "Reviewed";
   if (status === "conflicting") return "Conflict found";
@@ -120,6 +137,8 @@ function obligationBlockers(obligation, claims, evidence) {
 }
 
 export default function SyntheticReviewDemo() {
+  const [selectedPackId, setSelectedPackId] = useState("gpai-annex-xi");
+  const [demoPersona, setDemoPersona] = useState("Lead AI Engineer");
   const [claims, setClaims] = useState(INITIAL_CLAIMS);
   const [evidence, setEvidence] = useState(INITIAL_EVIDENCE);
   const [extractedFacts, setExtractedFacts] = useState(INITIAL_EXTRACTED_FACTS);
@@ -132,12 +151,13 @@ export default function SyntheticReviewDemo() {
   const [feedback, setFeedback] = useState("");
   const [approvalRationale, setApprovalRationale] = useState("");
   const [reviewTasks, setReviewTasks] = useState([]);
-  const [reviewComments, setReviewComments] = useState([]);
+  const [reviewComments, setReviewComments] = useState([{ id: "bias-gap-comment", targetType: "obligation", targetId: "bias_detection_methodology", body: "Demo gap: add the bias-detection methods, evaluation coverage, and limitations. Attach a source and have a reviewer resolve this thread.", blocking: true, resolved: false }]);
   const [requiredSignoffs, setRequiredSignoffs] = useState(["legal", "technical"]);
   const [signoffs, setSignoffs] = useState([]);
   const [reviewNote, setReviewNote] = useState("");
   const [conflictNotes, setConflictNotes] = useState({});
   const [error, setError] = useState("");
+  const selectedPack = DEMO_PACKS.find((item) => item.id === selectedPackId) ?? DEMO_PACKS[0];
 
   const counts = useMemo(() => {
     const tally = { total: claims.length, needsEvidence: 0, needsReview: 0, conflicts: 0, reviewed: 0, fileBacked: 0 };
@@ -155,9 +175,7 @@ export default function SyntheticReviewDemo() {
   function record(action, comment = "") {
     setAudit((current) => [{
       id: `${Date.now()}-${Math.random()}`,
-      actor: documentStatus === "draft" || documentStatus === "changes_requested"
-        ? "Anirudh · Model team"
-        : "Demo reviewer",
+      actor: demoPersona,
       action,
       time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       comment,
@@ -276,18 +294,18 @@ export default function SyntheticReviewDemo() {
     setDocumentStatus("approved");
     setApprovalRationale("");
     setReviewTasks([]);
-    setReviewComments([]);
+    setReviewComments(selectedPack.gap ? [{ id: `gap-${Date.now()}`, targetType: "obligation", targetId: selectedPack.gap, body: "Demo gap: add the missing methodology details, attach a source, and resolve this reviewer thread.", blocking: true, resolved: false }] : []);
     setRequiredSignoffs(["legal", "technical"]);
     setSignoffs([]);
     record("Approved document workflow state", `${rationale}\n\nApproval records a reviewer decision; it does not certify accuracy or legal compliance.`);
   }
 
   function resetDemo() {
-    setClaims(INITIAL_CLAIMS);
-    setEvidence(INITIAL_EVIDENCE);
-    setExtractedFacts(INITIAL_EXTRACTED_FACTS);
+    setClaims(selectedPack.data.claims);
+    setEvidence(selectedPack.data.evidence);
+    setExtractedFacts(selectedPack.data.facts);
     setDraftSections([]);
-    setObligations(INITIAL_OBLIGATIONS);
+    setObligations(selectedPack.data.obligations);
     setObligationStatusFilter("all");
     setObligationSectionFilter("all");
     setAudit(INITIAL_AUDIT);
@@ -295,7 +313,26 @@ export default function SyntheticReviewDemo() {
     setFeedback("");
     setApprovalRationale("");
     setConflictNotes({});
+    setReviewTasks([]);
+    setReviewComments([]);
+    setRequiredSignoffs(["legal", "technical"]);
+    setSignoffs([]);
     setError("");
+  }
+
+  function selectDemoPack(packId) {
+    const pack = DEMO_PACKS.find((item) => item.id === packId);
+    if (!pack) return;
+    setSelectedPackId(packId);
+    setClaims(pack.data.claims);
+    setEvidence(pack.data.evidence);
+    setExtractedFacts(pack.data.facts);
+    setObligations(pack.data.obligations);
+    setDraftSections([]);
+    setObligationStatusFilter("all");
+    setObligationSectionFilter("all");
+    setAudit([{ id: `pack-${pack.id}`, actor: demoPersona, action: `Loaded ${pack.title} synthetic template`, time: "Just now", comment: "Illustrative material only; no API or database is used in this demo." }]);
+    setDocumentStatus("draft"); setFeedback(""); setApprovalRationale(""); setConflictNotes({}); setReviewTasks([]); setReviewComments(pack.gap ? [{ id: `gap-${pack.gap}`, targetType: "obligation", targetId: pack.gap, body: "Demo gap: add the missing methodology details, attach a source, and resolve this reviewer thread.", blocking: true, resolved: false }] : []); setRequiredSignoffs(["legal", "technical"]); setSignoffs([]); setError("");
   }
 
   const statusLabel = documentStatus.replaceAll("_", " ");
@@ -307,6 +344,7 @@ export default function SyntheticReviewDemo() {
   );
 
   const demoDocument = {
+    documentType: selectedPack.id === "gpai-annex-xi" ? "annex_xi" : selectedPack.id === "annex-xii-downstream" ? "annex_xii" : "annex_iv",
     versionNumber: 1,
     status: documentStatus,
     createdAt: new Date(0).toISOString(),
@@ -338,7 +376,7 @@ export default function SyntheticReviewDemo() {
   });
   const previousDemoRelease = {
     versionLabel: "2.0",
-    obligations: INITIAL_OBLIGATIONS.map((item) => ({ ...item, status: item.key === "architecture_design" ? "in_progress" : item.status, claims: item.claimIds.map((claimId) => ({ claimId })) })),
+    obligations: selectedPack.data.obligations.map((item) => ({ ...item, status: item.key === "architecture_design" ? "in_progress" : item.status, claims: item.claimIds.map((claimId) => ({ claimId })) })),
     documents: [{ ...demoDocument, status: "approved", audit: [{ action: "approve", comment: "Prior synthetic release rationale: architecture evidence reviewed.", occurredAt: new Date(0).toISOString() }], evidence: [], availableEvidence: [] }],
   };
   const demoPackageData = buildReviewPackageData({
@@ -368,10 +406,14 @@ export default function SyntheticReviewDemo() {
             <h1 className="font-serif mt-1 text-3xl font-medium sm:text-4xl">Evidence review</h1>
           </div>
           <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2 rounded-full border border-hairline bg-surface px-3 py-1.5 text-[11px] text-muted">Persona
+              <select value={demoPersona} onChange={(event) => setDemoPersona(event.target.value)} className="bg-transparent text-xs font-medium text-ink"><option>Lead AI Engineer</option><option>EU Compliance Officer</option><option>External Counsel</option></select>
+            </label>
             <span className="rounded-full border border-[#c8d5cb] bg-accent-tint px-3 py-1.5 text-xs font-medium capitalize text-accent">{statusLabel}</span>
             <button type="button" onClick={resetDemo} className="rounded-md border border-hairline bg-surface px-3 py-2 text-xs font-medium text-ink hover:border-accent">Reset demo</button>
           </div>
         </header>
+        <DemoWalkthrough hasPack />
 
         <section className="mt-6 rounded-lg border border-[#ded8cb] bg-[#f8f5ee] p-4 sm:p-5" aria-label="Demo data notice">
           <div className="flex gap-3">
@@ -381,6 +423,10 @@ export default function SyntheticReviewDemo() {
               <p className="mt-1 text-xs leading-5 text-muted">This walkthrough runs only in your browser. It does not call the API, save to a database, contact an AI provider, or use real company evidence. Refreshing resets the example.</p>
             </div>
           </div>
+        </section>
+
+        <section className="mt-4 rounded-lg border border-hairline bg-surface p-4" aria-label="Choose synthetic demo pack">
+          <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-[10px] font-semibold uppercase tracking-wide text-accent">Load a template · browser only</p><h2 className="mt-1 text-sm font-semibold">{selectedPack.title}</h2><p className="mt-1 text-xs text-muted">{selectedPack.law} · {selectedPack.description}</p></div><div className="flex flex-wrap gap-2">{DEMO_PACKS.map((pack) => <button type="button" key={pack.id} aria-pressed={selectedPackId === pack.id} onClick={() => selectDemoPack(pack.id)} className={`rounded-full border px-3 py-1.5 text-[11px] font-medium ${selectedPackId === pack.id ? "border-accent bg-accent-tint text-accent" : "border-hairline text-muted"}`}>{pack.label}</button>)}</div></div>
         </section>
 
         <section className="mt-7 grid gap-4 sm:grid-cols-[1fr_auto_1fr_auto_1fr] sm:items-center" aria-label="Review workflow steps">
@@ -403,7 +449,7 @@ export default function SyntheticReviewDemo() {
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-4">
                 <div>
                   <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-dim">Example model · Northstar Language Model</p>
-                  <h2 className="font-serif mt-1 text-xl font-medium">Annex XI draft · v1</h2>
+                  <h2 className="font-serif mt-1 text-xl font-medium">{selectedPack.label} draft · v1</h2>
                   <p className="mt-1 text-xs text-muted">Model version 2.1 · synthetic release facts</p>
                 </div>
                 <span className="rounded border border-hairline px-2.5 py-1 text-[11px] font-medium capitalize text-muted">{statusLabel}</span>

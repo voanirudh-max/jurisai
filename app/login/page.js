@@ -40,7 +40,7 @@ export default async function LoginPage({ searchParams }) {
               <p className="mt-2 text-sm leading-6 text-muted">Select a seeded PostgreSQL persona. This option appears only while local development authentication is enabled.</p>
               <label className="mt-4 block text-sm text-muted">Persona
                 <select name="role" defaultValue="owner" className="mt-1 w-full rounded-md border border-hairline bg-bg px-3 py-2 text-ink">
-                  <option value="owner">Owner</option><option value="editor">Editor</option><option value="reviewer">Reviewer</option><option value="viewer">Viewer</option>
+                  <option value="owner">Owner</option><option value="editor">Lead AI Engineer</option><option value="reviewer">EU Compliance Officer</option><option value="counsel">External Counsel</option><option value="viewer">Viewer</option>
                 </select>
               </label>
               <button className="mt-5 w-full rounded-md bg-accent px-4 py-3 text-sm font-semibold text-white" type="submit">Open local workspace</button>

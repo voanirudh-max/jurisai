@@ -197,7 +197,7 @@ export function buildReviewPackageData({ workspaceName, model, version, document
   const obligationReadiness = summarizeObligationReadiness(obligations);
   return {
     schemaVersion: 1,
-    packageType: "jurisai_annex_xi_review_package",
+    packageType: `jurisai_${document.documentType ?? "annex_xi"}_review_package`,
     workspace: { name: workspaceName },
     model: {
       name: model.name,
@@ -206,7 +206,7 @@ export function buildReviewPackageData({ workspaceName, model, version, document
       releaseDate: version.releaseDate ? new Date(version.releaseDate).toISOString().slice(0, 10) : null,
     },
     document: {
-      type: "annex_xi",
+      type: document.documentType ?? "annex_xi",
       versionNumber: document.versionNumber,
       status: document.status,
       createdAt: document.createdAt ? new Date(document.createdAt).toISOString() : null,

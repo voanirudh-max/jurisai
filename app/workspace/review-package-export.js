@@ -8,11 +8,12 @@ function quoteText(value) {
 
 function createReviewMarkdown(packageData, exportedAt) {
   const { workspace, model, document: savedDocument, evidenceSummary, obligationReadiness, evidenceFileManifest, releaseDiff, claims, unlinkedVersionEvidence, reviewHistory, reviewCollaboration, exportNotice } = packageData;
+  const packLabel = ({ annex_xi: "Annex XI", annex_xii: "Annex XII", annex_iv: "Annex IV" })[savedDocument.type] ?? "AI Act Technical File";
   const lines = [
-    "# Annex XI Review Package", "", `Exported: ${exportedAt}`, `Workspace: ${workspace.name}`,
+    `# ${packLabel} Review Package`, "", `Exported: ${exportedAt}`, `Workspace: ${workspace.name}`,
     `Model: ${model.name}${model.providerName ? ` (${model.providerName})` : ""}`,
     `Model version: ${model.versionLabel}${model.releaseDate ? ` · released ${model.releaseDate}` : ""}`,
-    `Draft: Annex XI v${savedDocument.versionNumber} · status: ${savedDocument.status.replaceAll("_", " ")}`,
+    `Draft: ${packLabel} v${savedDocument.versionNumber} · status: ${savedDocument.status.replaceAll("_", " ")}`,
     `Draft created: ${savedDocument.createdAt ?? "Unknown"}`,
     `Generation provider/model: ${savedDocument.generatedWith.provider ?? "Unknown"} / ${savedDocument.generatedWith.providerModel ?? "Unknown"}`,
     `Prompt version: ${savedDocument.generatedWith.promptVersion ?? "Unknown"}`,
@@ -23,7 +24,7 @@ function createReviewMarkdown(packageData, exportedAt) {
     `- Claims needing evidence: ${evidenceSummary.needsEvidence}`,
     `- Claims with evidence awaiting review: ${evidenceSummary.notReviewed}`,
     `- Claims with conflicting evidence: ${evidenceSummary.conflicting}`, "",
-    "## Annex XI obligation readiness", "",
+    `## ${packLabel} obligation readiness`, "",
     ...Object.entries(obligationReadiness.statusCounts).map(([status, count]) => `- ${status.replaceAll("_", " ")}: ${count}`),
     `- Open blockers: ${obligationReadiness.openBlockers.length}`, "",
   ];
@@ -76,12 +77,13 @@ function createReviewMarkdown(packageData, exportedAt) {
       if (event.comment) lines.push(`  - Feedback: ${event.comment}`);
     }
   } else lines.push("No document review history is available.");
-  lines.push("", "## Original Annex XI draft", "", savedDocument.markdown, "", "---", "", exportNotice, "");
+  lines.push("", `## Original ${packLabel} draft`, "", savedDocument.markdown, "", "---", "", exportNotice, "");
   return lines.join("\n");
 }
 
 export function buildReviewPackageArtifacts(packageData, exportedAt = new Date().toISOString()) {
-  const base = `JurisAI_${safeFilename(packageData.model.name)}_v${safeFilename(packageData.model.versionLabel)}_Annex_XI_v${packageData.document.versionNumber}`;
+  const docLabel = ({ annex_xi: "Annex_XI", annex_xii: "Annex_XII", annex_iv: "Annex_IV" })[packageData.document.type] ?? "Technical_File";
+  const base = `JurisAI_${safeFilename(packageData.model.name)}_v${safeFilename(packageData.model.versionLabel)}_${docLabel}_v${packageData.document.versionNumber}`;
   return [
     { filename: `${base}_review.md`, mimeType: "text/markdown;charset=utf-8", content: createReviewMarkdown(packageData, exportedAt) },
     { filename: `${base}_manifest.json`, mimeType: "application/json;charset=utf-8", content: JSON.stringify({ ...packageData, exportedAt }, null, 2) },

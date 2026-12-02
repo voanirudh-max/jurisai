@@ -13,12 +13,14 @@ export const LOCAL_DEV_FIXTURE = {
   editor: "local-dev-editor",
   reviewer: "local-dev-reviewer",
   viewer: "local-dev-viewer",
+  counsel: "local-dev-counsel",
 } as const;
 
 const LOCAL_DEV_MEMBERS = [
   { subject: LOCAL_DEV_FIXTURE.editor, role: "editor" as const },
   { subject: LOCAL_DEV_FIXTURE.reviewer, role: "reviewer" as const },
   { subject: LOCAL_DEV_FIXTURE.viewer, role: "viewer" as const },
+  { subject: LOCAL_DEV_FIXTURE.counsel, role: "reviewer" as const },
 ];
 
 async function setLocalIdentity(client: PoolClient, subject: string, email = "") {
@@ -111,7 +113,7 @@ if (process.argv[1]?.endsWith("seed-local-dev.ts")) {
   const pool = new Pool({ connectionString: databaseUrl, max: 1 });
   try {
     await seedLocalDevData(pool);
-    console.info("Seeded local JurisAI owner/editor/reviewer/viewer and Annex XI workspace.");
+    console.info("Seeded local JurisAI owner/editor/reviewer/viewer/counsel and Annex XI workspace.");
   } finally {
     await pool.end();
   }

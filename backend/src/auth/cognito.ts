@@ -58,7 +58,7 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
     const localAddress = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.ip);
     const secret = request.headers["x-jurisai-local-dev-secret"];
     const subject = request.headers["x-jurisai-local-dev-subject"];
-    if (!localAddress || typeof secret !== "string" || !validLocalDevSecret(secret) || typeof subject !== "string" || !/^local-dev-(owner|editor|reviewer|viewer)$/.test(subject)) {
+    if (!localAddress || typeof secret !== "string" || !validLocalDevSecret(secret) || typeof subject !== "string" || !/^local-dev-(owner|editor|reviewer|viewer|counsel)$/.test(subject)) {
       reply.code(401).send({ error: "local_development_authentication_required" });
       return;
     }

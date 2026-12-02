@@ -34,12 +34,13 @@ export function AnnexXIWorkboard({ obligations, members = [], role, updateAction
   const canManage = role === "owner" || role === "editor";
   const canApprove = role === "owner" || role === "reviewer";
 
+  const docLabel = obligations.some((item) => item.section?.includes("Annex XII")) ? "Annex XII" : obligations.some((item) => item.section?.includes("Annex IV")) ? "Annex IV" : "Annex XI";
   if (!obligations.length) return null;
   return (
-    <section className="mt-4 rounded-md border border-hairline bg-surface p-3" aria-label="Annex XI obligation workboard">
+    <section className="mt-4 rounded-md border border-hairline bg-surface p-3" aria-label="Compliance obligation workboard">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-sm font-semibold text-ink">Annex XI workboard</h3>
+          <h3 className="text-sm font-semibold text-ink">{docLabel} workboard</h3>
           <p className="mt-1 max-w-3xl text-xs leading-5 text-muted">Track documentation work for this model version. Statuses are internal workflow markers and do not determine legal applicability or compliance.</p>
         </div>
         <div className="grid grid-cols-2 gap-2">
@@ -74,7 +75,7 @@ export function AnnexXIWorkboard({ obligations, members = [], role, updateAction
                   <p className="text-[10px] font-semibold uppercase tracking-wide text-dim">{item.section}</p>
                   <h4 className="mt-1 text-xs font-semibold text-ink">{item.title}</h4>
                 </div>
-                <span className="rounded-full border border-hairline bg-surface px-2 py-1 text-[10px] font-medium text-ink">{STATUS_LABELS[item.status] ?? item.status}</span>
+                <span className={`rounded-full border px-2 py-1 text-[10px] font-semibold ${item.blockers.length ? "border-amber-300 bg-amber-50 text-amber-950" : item.status === "approved" ? "border-[#c8d5cb] bg-accent-tint text-accent" : item.status === "ready_for_review" ? "border-blue-200 bg-blue-50 text-blue-900" : "border-hairline bg-surface text-ink"}`}>{item.blockers.length ? "Needs Evidence" : item.status === "approved" ? "Verified" : item.status === "ready_for_review" ? "Pending Sign-Off" : STATUS_LABELS[item.status] ?? item.status}</span>
               </div>
               <p className="mt-2 text-xs leading-5 text-muted">{item.description}</p>
               <p className="mt-2 text-[11px] text-muted">{item.claimCount} linked claims · {item.evidenceCount} evidence records · {item.evidenceFileCount ?? 0} attached files</p>

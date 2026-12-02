@@ -17,7 +17,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 export const organizationRole = pgEnum("organization_role", ["owner", "editor", "reviewer", "viewer"]);
-export const documentType = pgEnum("document_type", ["annex_xi", "model_card", "risk_assessment"]);
+export const documentType = pgEnum("document_type", ["annex_xi", "annex_xii", "annex_iv", "model_card", "risk_assessment"]);
 export const documentStatus = pgEnum("document_status", ["draft", "in_review", "changes_requested", "approved", "superseded"]);
 export const evidenceReviewStatus = pgEnum("evidence_review_status", ["unreviewed", "reviewed", "conflicting"]);
 export const obligationStatus = pgEnum("obligation_status", ["missing", "in_progress", "ready_for_review", "approved"]);
@@ -63,6 +63,7 @@ export const modelVersions = pgTable(
     modelId: uuid("model_id").notNull(),
     versionLabel: varchar("version_label", { length: 120 }).notNull(),
     releaseDate: date("release_date", { mode: "date" }),
+    templatePackId: varchar("template_pack_id", { length: 80 }),
     createdBySubject: varchar("created_by_subject", { length: 255 }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -301,6 +302,9 @@ export const workspaceObligations = pgTable(
     modelId: uuid("model_id").notNull(),
     modelVersionId: uuid("model_version_id").notNull(),
     obligationKey: varchar("obligation_key", { length: 80 }).notNull(),
+    sectionLabel: varchar("section_label", { length: 200 }),
+    title: varchar("title", { length: 200 }),
+    description: varchar("description", { length: 1200 }),
     status: obligationStatus("status").notNull().default("missing"),
     assigneeSubject: varchar("assignee_subject", { length: 255 }),
     updatedBySubject: varchar("updated_by_subject", { length: 255 }).notNull(),

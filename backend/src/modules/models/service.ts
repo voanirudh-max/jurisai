@@ -23,7 +23,7 @@ import {
   reviewSignoffRequirements,
   reviewSignoffs,
 } from "../../db/schema.js";
-import { ANNEX_XI_OBLIGATIONS, resolveObligationTransition, summarizeObligationBlockers, type AnnexXIObligationKey, type AnnexXIObligationStatus } from "./annex-xi-obligations.js";
+import { ANNEX_XI_OBLIGATIONS, resolveObligationTransition, summarizeObligationBlockers, type AnnexXIObligationStatus } from "./annex-xi-obligations.js";
 import { evidenceStorage, makeEvidenceStorageKey, validateEvidenceFile } from "./evidence-storage.js";
 import { buildDraftSections, extractEvidencePassages } from "./evidence-ingestion.js";
 import {
@@ -194,7 +194,7 @@ export async function createModelVersion(
   userSubject: string,
   organizationId: string,
   modelId: string,
-  input: { versionLabel: string; releaseDate?: string },
+  input: { versionLabel: string; releaseDate?: string; templatePackId?: string },
 ) {
   return withUserContext(userSubject, async (tx) => {
     const membership = await assertModelAccess(
@@ -210,6 +210,7 @@ export async function createModelVersion(
         organizationId,
         modelId,
         versionLabel: input.versionLabel,
+        templatePackId: input.templatePackId,
         releaseDate: input.releaseDate
           ? new Date(`${input.releaseDate}T00:00:00.000Z`)
           : null,
@@ -224,7 +225,7 @@ export async function createModelVersion(
         createdAt: modelVersions.createdAt,
       });
     if (!version) throw new Error("Model version insert returned no row");
-    await tx.insert(workspaceObligations).values(ANNEX_XI_OBLIGATIONS.map((obligation) => ({
+    if (!input.templatePackId) await tx.insert(workspaceObligations).values(ANNEX_XI_OBLIGATIONS.map((obligation) => ({
       organizationId,
       modelId,
       modelVersionId: version.id,
@@ -253,16 +254,15 @@ async function findAnnexXIDocument(
   modelVersionId: string,
   documentId?: string,
 ) {
-  const [document] = await tx.select({ id: documentVersions.id, status: documentVersions.status })
+  const [document] = await tx.select({ id: documentVersions.id, status: documentVersions.status, documentType: documentVersions.documentType })
     .from(documentVersions)
     .where(and(
       eq(documentVersions.organizationId, organizationId),
       eq(documentVersions.modelId, modelId),
       eq(documentVersions.modelVersionId, modelVersionId),
-      eq(documentVersions.documentType, "annex_xi"),
       ...(documentId ? [eq(documentVersions.id, documentId)] : []),
     ))
-    .orderBy(desc(documentVersions.versionNumber))
+    .orderBy(desc(documentVersions.createdAt))
     .limit(1);
   if (documentId && !document) throw new WorkspaceAccessError(404, "document_not_found");
   return document ?? null;
@@ -334,6 +334,9 @@ export async function listAnnexXIObligations(
     const rows = await tx.select({
       id: workspaceObligations.id,
       key: workspaceObligations.obligationKey,
+      section: workspaceObligations.sectionLabel,
+      title: workspaceObligations.title,
+      description: workspaceObligations.description,
       status: workspaceObligations.status,
       assigneeSubject: workspaceObligations.assigneeSubject,
       updatedAt: workspaceObligations.updatedAt,
@@ -398,14 +401,17 @@ export async function listAnnexXIObligations(
       inArray(auditEvents.entityId, rows.map((row) => row.id)),
     )).orderBy(desc(auditEvents.occurredAt)) : [];
 
-    return ANNEX_XI_OBLIGATIONS.map((catalogItem) => {
-      const row = rows.find((item) => item.key === catalogItem.key);
-      if (!row) throw new Error(`Missing Annex XI obligation row: ${catalogItem.key}`);
+    return rows.map((row) => {
+      const catalogItem = ANNEX_XI_OBLIGATIONS.find((item) => item.key === row.key);
+      if (!catalogItem && (!row.section || !row.title || !row.description)) throw new Error(`Missing obligation metadata: ${row.key}`);
       const linkedClaimIds = [...new Set(links.filter((item) => item.obligationId === row.id).map((item) => item.claimId))];
       const linkedEvidence = evidence.filter((item) => item.obligationId === row.id);
       const blockers = summarizeObligationBlockers(linkedClaimIds, linkedEvidence);
       return {
-        ...catalogItem,
+        key: row.key,
+        section: row.section ?? catalogItem?.section ?? row.key,
+        title: row.title ?? catalogItem?.title ?? row.key,
+        description: row.description ?? catalogItem?.description ?? "",
         id: row.id,
         status: row.status,
         assigneeSubject: row.assigneeSubject,
@@ -440,10 +446,10 @@ export async function updateAnnexXIObligation(
   organizationId: string,
   modelId: string,
   modelVersionId: string,
-  obligationKey: AnnexXIObligationKey,
+  obligationKey: string,
   input: { documentId?: string; status?: AnnexXIObligationStatus; assigneeSubject?: string | null; claimIds?: string[] },
 ) {
-  if (!ANNEX_XI_OBLIGATIONS.some((item) => item.key === obligationKey)) throw new WorkspaceAccessError(404, "obligation_not_found");
+  if (!/^[a-z][a-z0-9_-]{0,79}$/.test(obligationKey)) throw new WorkspaceAccessError(404, "obligation_not_found");
   if (input.claimIds && (input.claimIds.length > 100 || new Set(input.claimIds).size !== input.claimIds.length)) throw new WorkspaceAccessError(400, "invalid_obligation_claims");
   return withUserContext(userSubject, async (contextTx) => {
     const membership = await assertModelAccess(contextTx, userSubject, organizationId, modelId);
@@ -548,7 +554,7 @@ export async function listDocuments(
   organizationId: string,
   modelId: string,
   modelVersionId: string,
-  documentType: "annex_xi" | "model_card" | "risk_assessment",
+  documentType?: "annex_xi" | "annex_xii" | "annex_iv" | "model_card" | "risk_assessment",
 ) {
   return withUserContext(userSubject, async (tx) => {
     await assertModelAccess(tx, userSubject, organizationId, modelId);
@@ -570,7 +576,7 @@ export async function listDocuments(
           eq(documentVersions.organizationId, organizationId),
           eq(documentVersions.modelId, modelId),
           eq(documentVersions.modelVersionId, modelVersionId),
-          eq(documentVersions.documentType, documentType),
+          ...(documentType ? [eq(documentVersions.documentType, documentType)] : []),
         ),
       )
       .orderBy(desc(documentVersions.versionNumber));
@@ -791,7 +797,11 @@ export async function listEvidenceDrafting(userSubject: string, organizationId: 
         updatedAt: section.updatedAt, generatedBySubject: section.generatedBySubject,
         sourceFactIds: sections.filter((source) => source.id === section.id && source.factId).map((source) => source.factId!),
       }])).values()],
-      warnings: ANNEX_XI_OBLIGATIONS.map((obligation) => ({
+      warnings: (await tx.select({ key: workspaceObligations.obligationKey }).from(workspaceObligations).where(and(
+        eq(workspaceObligations.organizationId, organizationId),
+        eq(workspaceObligations.modelId, modelId),
+        eq(workspaceObligations.modelVersionId, modelVersionId),
+      ))).map((obligation) => ({
         obligationKey: obligation.key,
         warning: facts.some((fact) => fact.obligationKey === obligation.key && fact.reviewStatus === "accepted")
           ? null : "No human-accepted source fact is available; draft content remains an explicit gap.",
@@ -1594,7 +1604,7 @@ export async function createDocumentDraft(
   modelId: string,
   modelVersionId: string,
   input: {
-    documentType: "annex_xi" | "model_card" | "risk_assessment";
+    documentType: "annex_xi" | "annex_xii" | "annex_iv" | "model_card" | "risk_assessment";
     content: Record<string, unknown>;
     generationMetadata: Record<string, unknown>;
     evidenceIntake?: Array<{ field: string; value: string }>;

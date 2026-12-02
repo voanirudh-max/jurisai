@@ -31,6 +31,6 @@ read -r block_acls ignore_acls block_policy restrict_buckets <<< "$public_access
 
 psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null
 migrations="$(psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM schema_migrations WHERE migration_id ~ '^(000[1-9]|001[0-7])_[a-z0-9_-]+$'")"
-[[ "$migrations" == "17" ]] || { echo "Expected all 17 migrations (0001–0017) to be applied" >&2; exit 1; }
+[[ "$migrations" == "18" ]] || { echo "Expected all 18 migrations (0001–0018) to be applied" >&2; exit 1; }
 
-echo "Production wiring checks passed for ap-south-1 (identity, Cognito, private versioned S3, encryption, and migrations 0001–0017)."
+echo "Production wiring checks passed for ap-south-1 (identity, Cognito, private versioned S3, encryption, and migrations 0001–0018)."

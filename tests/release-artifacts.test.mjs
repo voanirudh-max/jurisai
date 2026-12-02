@@ -80,3 +80,19 @@ test("review package download artifacts contain the saved Markdown and safe JSON
   assert.equal(JSON.stringify(manifest).includes("must-never-export"), false);
   assert.equal(JSON.stringify(manifest).includes("storageKey"), false);
 });
+
+test("release exports label Annex XII and Annex IV drafts by their selected template type", () => {
+  for (const [documentType, label] of [["annex_xii", "Annex_XII"], ["annex_iv", "Annex_IV"]]) {
+    const data = buildReviewPackageData({
+      workspaceName: "Synthetic Org",
+      model: { name: "Northstar", providerName: "Example" },
+      version: { versionLabel: "2.1" },
+      document: { ...current.documents[0], documentType },
+      obligations: current.obligations,
+    });
+    const artifacts = buildReviewPackageArtifacts(data, "2026-12-02T00:00:00.000Z");
+    assert.match(artifacts[0].filename, new RegExp(label));
+    assert.match(artifacts[0].content, new RegExp(`# ${label.replace("_", " ")} Review Package`));
+    assert.equal(data.document.type, documentType);
+  }
+});

@@ -65,7 +65,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       authorize(credentials) {
         const role = typeof credentials?.role === "string" ? credentials.role : "";
         if (!localDevAuthEnabled || !LOCAL_DEV_PERSONAS.includes(role)) return null;
-        return { id: `local-dev-${role}`, name: `Local developer (${role})`, email: `local-${role}@jurisai.invalid`, devRole: role };
+        const display = { editor: "Lead AI Engineer", reviewer: "EU Compliance Officer", counsel: "External Counsel", owner: "Workspace Owner", viewer: "Read-only Viewer" }[role];
+        return { id: `local-dev-${role}`, name: display, email: `local-${role}@jurisai.invalid`, devRole: role === "counsel" ? "reviewer" : role, devPersona: role };
       },
     })] : []),
   ],
@@ -75,7 +76,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     async jwt({ token, account, user }) {
       if (account?.provider === "local-dev") {
-        return { ...token, sub: user.id, devRole: user.devRole, localDevAuth: true };
+        return { ...token, sub: user.id, devRole: user.devRole, devPersona: user.devPersona, localDevAuth: true };
       }
       if (account?.provider === "cognito") {
         return {
@@ -96,6 +97,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (session.user && token.sub) session.user.id = token.sub;
       if (session.user && token.localDevAuth === true) {
         session.user.devRole = token.devRole;
+        session.user.devPersona = token.devPersona;
         session.user.localDevAuth = true;
       }
       return session;
