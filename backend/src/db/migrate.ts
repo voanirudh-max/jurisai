@@ -4,6 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Pool } from "pg";
 import { serializeSafeError } from "../logging.js";
+import { isCompatibleLegacyMigrationChecksum } from "../migration-checksum.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -42,7 +43,10 @@ async function migrate() {
 
       if (applied) {
         if (applied.checksum_sha256.trim() !== checksum) {
-          throw new Error(`Applied migration ${migrationId} was changed; add a new migration instead.`);
+          const compatibleLegacy = await isCompatibleLegacyMigrationChecksum(client, migrationId, applied.checksum_sha256);
+          if (!compatibleLegacy) throw new Error(`Applied migration ${migrationId} was changed; add a new migration instead.`);
+          await client.query("UPDATE schema_migrations SET checksum_sha256=$2 WHERE migration_id=$1", [migrationId, checksum]);
+          console.info(`Verified and reconciled the recognized legacy checksum for ${migrationId}`);
         }
         continue;
       }
